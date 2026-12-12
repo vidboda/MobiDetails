@@ -3158,6 +3158,9 @@ function render_spliceai2_sashimi() {
 
     // place compact track title and axes outside the clip region
     svg_parts.push('<text x="' + x_left + '" y="' + (y_top - 5) + '" font-family="Arial,sans-serif" font-size="10" font-weight="700" fill="' + base_col + '">' + track_title + '</text>');
+    if (is_alt) {
+      svg_parts.push('<text x="' + x_right + '" y="' + (y_top - 5) + '" text-anchor="end" font-family="Arial,sans-serif" font-size="9" fill="#64748b">Cube-root scale (u^0.33; not % RNA-seq)</text>');
+    }
     svg_parts.push('<line x1="' + x_left + '" y1="' + y_top + '" x2="' + x_left + '" y2="' + y_base + '" stroke="#cccccc" stroke-width="1" shape-rendering="crispEdges"/>');
     svg_parts.push('<line x1="' + x_left + '" y1="' + y_base + '" x2="' + x_right + '" y2="' + y_base + '" stroke="#bbbbbb" stroke-width="1" shape-rendering="crispEdges"/>');
 
@@ -3208,7 +3211,12 @@ function render_spliceai2_sashimi() {
       var y_rect_top = y_base - ex_height;
       if (is_vis_ex) {
         var skip_attr = (is_alt && exon.skippedBy && exon.skippedBy.length) ? (' data-skipped-by="' + sai2_esc_html(exon.skippedBy.join(',')) + '"') : '';
-        svg_parts.push('<rect class="sai2-canon-exon" x="' + px_left.toFixed(2) + '" y="' + y_rect_top.toFixed(2) + '" width="' + (px_right - px_left).toFixed(2) + '" height="' + ex_height.toFixed(2) + '" fill="' + base_col + '" fill-opacity="0.80" stroke="' + base_col + '" stroke-opacity="0" stroke-width="1.2"' + skip_attr + '/>');
+        var ex_len = exon.end - exon.start + 1;
+        var ex_tip = 'Exon ' + exon.num + ' (' + data.chrom + ':' + exon.start.toLocaleString() + '-' + exon.end.toLocaleString() + ', ' + ex_len + ' bp)';
+        if (is_alt && typeof exon.altScale === 'number' && exon.altScale < 1.0) {
+          ex_tip += ' - reduced ALT height (estimated linear retention from TSV junction scores, not RNA-seq coverage)';
+        }
+        svg_parts.push('<rect class="sai2-canon-exon sai2-interactive" x="' + px_left.toFixed(2) + '" y="' + y_rect_top.toFixed(2) + '" width="' + (px_right - px_left).toFixed(2) + '" height="' + ex_height.toFixed(2) + '" fill="' + base_col + '" fill-opacity="0.80" stroke="' + base_col + '" stroke-opacity="0" stroke-width="1.2"' + skip_attr + ' data-tip="' + sai2_esc_html(ex_tip) + '"/>');
       }
       exon_boxes.push({ gStart: exon.start, gEnd: exon.end, pxL: px_left, pxR: px_right, yTop: y_rect_top });
 
