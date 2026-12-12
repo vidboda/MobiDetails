@@ -1711,9 +1711,10 @@ def test_parse_spliceai2_record_minus_strand_and_skipping():
     # Non-canonical loss < 0.25 must stay out of primary outcomes (still in full6)
     assert not any('Non-canonical' in f for f in feats)
     assert res['full6'][5]['ranks'][1]['delta'] == '-0.17'
-    # Typed same-polarity _match_1d: Exon 2 skipping must NOT be tagged with micro-noise DL -0.02
+    # Typed same-polarity match_1d_site: Exon 2 skipping binds causal AL -0.72 on skipped Ex2 (NOT micro-noise DL -0.02 on Ex1)
     skip_out = [o for o in res['outcomes'] if 'Exon 2 skipping' in o['feat']][0]
-    assert skip_out['sDelta'] == '-'
+    assert skip_out['sDelta'] == '-0.72'
+    assert skip_out['sSub'] == '(AL, +0)'
     crypt_out = [o for o in res['outcomes'] if "Cryptic 3'ss" in o['feat']][0]
     assert crypt_out['sDelta'] == '+0.44'
     loss_out = [o for o in res['outcomes'] if 'Canonical loss' in o['feat']][0]
@@ -1724,11 +1725,11 @@ def test_parse_spliceai2_record_minus_strand_and_skipping():
     assert loss_out['sDelta'] == '-0.72'
     assert 'from 0.96 to 0.24' in res['full6'][3]['ranks'][0]['detail']
     assert 'from 0.01 to 0.46' in res['full6'][4]['ranks'][0]['detail']
-    # Proportional ALT exon scaling: flanking anchor exons stay intact (1.0), skipped Ex2 scales by retained ratio
+    # Linear-usage ALT exon scaling: flanking anchor exons stay intact (1.0), skipped Ex2 scales by (0.46/0.95)**3 -> clamped 0.25
     ex_by_num = {e['num']: e for e in res['exons']}
     assert 'altScale' not in ex_by_num[1]
     assert 'altScale' not in ex_by_num[3]
-    assert abs(ex_by_num[2]['altScale'] - round(0.46 / 0.95, 3)) < 1e-6
+    assert abs(ex_by_num[2]['altScale'] - 0.25) < 1e-6
     # Multi-oid 1D binding: Ex1 donor (4999) is shared by o1, o2, l1; cryptic AG (3132) belongs only to o1
     s_ex1_don = [s for s in res['sites1D'] if s['type'] == 'don' and s['pos'] == 4999][0]
     assert set(s_ex1_don['oids']) == {'o1', 'o2', 'l1'}
@@ -1835,11 +1836,12 @@ def test_parse_spliceai2_record_met_exon14_real_tsv():
     ).split('\t')
     res = md_utilities.parse_spliceai2_record(raw_met, 116771990, 'G', 'A', '+', vv_met, 'NM_000245.4', 'c.3028+1G>A')
     assert res is not None
-    # Flanking exons 13 and 15 stay intact (1.0); skipped Exon 14 scales to 0.67 / 0.87 = 0.77
+    # Flanking exons 13 and 15 stay intact (1.0); skipped Exon 14 scales to (0.67 / 0.87)**3 = 0.457
     ex_by_num = {e['num']: e for e in res['exons']}
     assert 'altScale' not in ex_by_num[13]
     assert 'altScale' not in ex_by_num[15]
-    assert abs(ex_by_num[14]['altScale'] - round(0.67 / 0.87, 3)) < 1e-6
+    assert abs(ex_by_num[14]['altScale'] - round((0.67 / 0.87) ** 3, 3)) < 1e-6
+    assert abs(ex_by_num[14]['altScale'] - 0.457) < 1e-6
     # Verify both cryptic 5'ss outcomes show distinct offsets, explicit phase text, and 'from ... to ...' formatting
     feats = [o['feat'] for o in res['outcomes']]
     assert 'Exon 14 skipping:' in feats
@@ -1848,6 +1850,8 @@ def test_parse_spliceai2_record_met_exon14_real_tsv():
     skip_o = [o for o in res['outcomes'] if o['feat'] == 'Exon 14 skipping:'][0]
     trunc_o = [o for o in res['outcomes'] if o['feat'] == "Cryptic 5'ss (Exon 14, -79 bp):"][0]
     assert skip_o['phase'] == 'multiple of 3 bp, frame-preserving length'
+    assert skip_o['sDelta'] == '-0.90'
+    assert skip_o['sSub'] == '(DL, +0; AL -0.12, -142)'
     assert trunc_o['phase'] == 'not a multiple of 3 bp, frameshift if coding'
     opt_labels = [o['optLabel'] for o in res['plotData']['outcomes']]
     assert opt_labels[0] == 'Exon 14 skipping (-141 bp, in-frame)'
@@ -1856,9 +1860,12 @@ def test_parse_spliceai2_record_met_exon14_real_tsv():
     assert opt_labels[3] == 'Canonical junction loss (Exon 14\u219215)'
     assert all('->' not in o['jSub'] for o in res['outcomes'] if o['jSub'])
     assert all('from ' in o['jSub'] for o in res['outcomes'] if o['jSub'])
-    # Verify Exon 14 skipping (o1) binds only to Exon 13 donor (116771655) and Exon 15 acceptor (116774880)
+    # Verify Exon 14 skipping (o1) binds flanking Ex13/Ex15 anchors AND causal lost DL/AL on skipped Exon 14
     o1_sites = [(s['type'], s['pos']) for s in res['sites1D'] if 'o1' in s['oids']]
-    assert set(o1_sites) == {('don', 116771655), ('acc', 116774880)}
+    assert set(o1_sites) == {
+        ('don', 116771655), ('acc', 116774880),
+        ('don', 116771990), ('acc', 116771848)
+    }
     # Verify plotData carries uppercased ref/alt for ACGT nucleotide track without altering top-level keys
     assert res['plotData']['ref'] == 'G'
     assert res['plotData']['alt'] == 'A'
@@ -2711,7 +2718,7 @@ def test_parse_spliceai2_record_biology_guided_extension_cap():
     assert ex1_1p['exts'][0]['start'] == 1101 and ex1_1p['exts'][0]['end'] == 1750
     assert ex1_1p['exts'][0]['bp'] == 650
     assert res_1p['outcomes'][1]['feat'] == 'Canonical loss (Exon 1->Exon 2):'
-    assert 'no coupled 2D junction gain' not in res_1p['outcomes'][1]['desc']
+    assert 'no coupled Top-3 2D junction gain' not in res_1p['outcomes'][1]['desc']
 
     # Case 1 (- strand symmetric): AL on Ex2 c3 + JG +540 bp extension
     vv_minus = {
@@ -2842,6 +2849,158 @@ def test_parse_spliceai2_record_biology_guided_extension_cap():
     )
     assert len(res_alt_ext) == 1
     assert "Exon 2 5'ss shift (+480 bp, in-frame; JG +0.42)" in res_alt_ext[0]['summary']
+
+
+def test_parse_spliceai2_record_scientific_calibration():
+    # '+' strand 3-exon gene: Ex1 (1000..1100, c5=1101), Ex2 (2000..2119, c3=1999, c5=2120), Ex3 (3000..3100, c3=2999)
+    vv_tx = {
+        'tx_start': 1000,
+        'tx_end': 3100,
+        'exons': [
+            {'num': 1, 'start': 1000, 'end': 1100},
+            {'num': 2, 'start': 2000, 'end': 2119},
+            {'num': 3, 'start': 3000, 'end': 3100},
+        ]
+    }
+    tx_exons = [
+        {'num': 1, 'start': 1000, 'end': 1100, 'c3': None, 'c5': 1101},
+        {'num': 2, 'start': 2000, 'end': 2119, 'c3': 1999, 'c5': 2120},
+        {'num': 3, 'start': 3000, 'end': 3100, 'c3': 2999, 'c5': None},
+    ]
+
+    # (a) Option 1A: always Cryptic/cryptic; basal WT flag ONLY when ref >= 0.40
+    # WT = 0.15 -> stays Cryptic without basal tag
+    row_wt15 = _make_sai2_row('chr1', 1101, 'G', 'A', '+', summary='0.40', overrides={
+        53: '0.40', 56: '0.15', 59: '0.55', 62: '15', 65: str(1999 - 1101),  # Ex1 +15 bp cryptic 5'ss
+    })
+    res_wt15 = md_utilities.parse_spliceai2_record(row_wt15, 1101, 'G', 'A', '+', vv_tx, 'NM_000800.1')
+    assert res_wt15['outcomes'][0]['feat'] == "Cryptic 5'ss (Exon 1, +15 bp):"
+    assert "cryptic 5'ss" in res_wt15['outcomes'][0]['optLabel']
+    assert 'Alternative' not in res_wt15['outcomes'][0]['feat']
+    assert 'basal WT usage' not in res_wt15['outcomes'][0]['desc']
+
+    # WT = 0.45 on cryptic 3'ss -> Cryptic + ', basal WT usage'
+    row_wt45_3ss = _make_sai2_row('chr1', 1999, 'G', 'A', '+', summary='0.40', overrides={
+        53: '0.40', 56: '0.45', 59: '0.85', 62: str(1101 - 1999), 65: '-12',  # Ex2 +12 bp cryptic 3'ss
+    })
+    res_wt45_3ss = md_utilities.parse_spliceai2_record(row_wt45_3ss, 1999, 'G', 'A', '+', vv_tx, 'NM_000800.1')
+    assert res_wt45_3ss['outcomes'][0]['feat'] == "Cryptic 3'ss (Exon 2, +12 bp):"
+    assert res_wt45_3ss['outcomes'][0]['desc'].endswith(', basal WT usage')
+
+    # WT = 0.42 on dual cryptic 5'ss/3'ss -> adds ', basal WT usage'
+    row_wt42_dual = _make_sai2_row('chr1', 1101, 'G', 'A', '+', summary='0.35', overrides={
+        53: '0.35', 56: '0.42', 59: '0.77', 62: '9', 65: str(1987 - 1101),
+    })
+    res_wt42_dual = md_utilities.parse_spliceai2_record(row_wt42_dual, 1101, 'G', 'A', '+', vv_tx, 'NM_000800.1')
+    assert res_wt42_dual['outcomes'][0]['feat'] == "Dual cryptic 5'ss/3'ss (Exon 1->Exon 2):"
+    assert res_wt42_dual['outcomes'][0]['desc'].endswith(', basal WT usage')
+
+    # WT = 0.45 on Exon 2 skipping -> adds ', basal WT skipping' (PEX1 Fig. 4h cassette exon)
+    row_wt45_skip = _make_sai2_row('chr1', 2120, 'G', 'A', '+', summary='0.40', overrides={
+        53: '0.40', 56: '0.45', 59: '0.85', 62: str(1101 - 2120), 65: str(2999 - 2120),
+    })
+    res_wt45_skip = md_utilities.parse_spliceai2_record(row_wt45_skip, 2120, 'G', 'A', '+', vv_tx, 'NM_000800.1')
+    assert res_wt45_skip['outcomes'][0]['feat'] == 'Exon 2 skipping:'
+    assert res_wt45_skip['outcomes'][0]['desc'].endswith(', basal WT skipping')
+
+    # (b) Uniform >= 0.10 standalone admission (Rules 2, 3, 4, abolished anchors) while Rule 1 keeps 0.05 secondary leg
+    # Rule 2 JG delta=0.08 rejected from outcomes but kept in full6
+    row_r2_low = _make_sai2_row('chr1', 1101, 'G', 'A', '+', summary='0.08', overrides={
+        53: '0.08', 56: '0.01', 59: '0.09', 62: '15', 65: str(1999 - 1101),
+    })
+    res_r2_low = md_utilities.parse_spliceai2_record(row_r2_low, 1101, 'G', 'A', '+', vv_tx, 'NM_000800.1')
+    assert res_r2_low['outcomes'] == []
+    assert res_r2_low['full6'][4]['ranks'][0]['delta'] == '+0.08'
+
+    # Rule 3 canonical JL delta=0.08 rejected from outcomes but kept in full6; delta=0.10 admitted with Top-3 wording
+    row_r3_low = _make_sai2_row('chr1', 1101, 'G', 'A', '+', summary='0.08', overrides={
+        68: '0.08', 71: '0.90', 74: '0.82', 77: '0', 80: str(1999 - 1101),
+    })
+    res_r3_low = md_utilities.parse_spliceai2_record(row_r3_low, 1101, 'G', 'A', '+', vv_tx, 'NM_000800.1')
+    assert res_r3_low['outcomes'] == []
+    assert res_r3_low['full6'][5]['ranks'][0]['delta'] == '-0.08'
+
+    row_r3_ok = _make_sai2_row('chr1', 2120, 'G', 'A', '+', summary='0.10', overrides={
+        17: '0.12', 20: '0.90', 23: '0.78', 26: '0',
+        68: '0.10', 71: '0.90', 74: '0.80', 77: '0', 80: str(2999 - 2120),
+    })
+    res_r3_ok = md_utilities.parse_spliceai2_record(row_r3_ok, 2120, 'G', 'A', '+', vv_tx, 'NM_000800.1')
+    assert len(res_r3_ok['outcomes']) == 1
+    assert 'no coupled Top-3 2D junction gain >= 0.10 within +/-32.7 kb' in res_r3_ok['outcomes'][0]['desc']
+
+    # Rule 4 1D-only DG delta=0.09 rejected; delta=0.10 admitted with Top-3 wording + intra-insertion note
+    row_r4_low = _make_sai2_row('chr1', 1500, 'A', 'G', '+', summary='0.09', overrides={
+        5: '0.09', 8: '0.00', 11: '0.09', 14: '0',
+    })
+    res_r4_low = md_utilities.parse_spliceai2_record(row_r4_low, 1500, 'A', 'G', '+', vv_tx, 'NM_000800.1')
+    assert res_r4_low['outcomes'] == []
+    assert res_r4_low['full6'][0]['ranks'][0]['delta'] == '+0.09'
+
+    row_r4_ins = _make_sai2_row('chr1', 1500, 'A', 'AGGTAA', '+', summary='0.12', overrides={
+        5: '0.12', 8: '0.00', 11: '0.12', 14: '0',
+    })
+    res_r4_ins = md_utilities.parse_spliceai2_record(row_r4_ins, 1500, 'A', 'AGGTAA', '+', vv_tx, 'NM_000800.1')
+    assert len(res_r4_ins['outcomes']) == 1
+    assert '(at/within insertion; exact bp unresolved in TSV)' in res_r4_ins['outcomes'][0]['desc']
+    assert '(no coupled Top-3 2D junction delta >= 0.10)' in res_r4_ins['outcomes'][0]['desc']
+
+    # Intra-insertion JG wording says 'gain at/within inserted sequence'
+    row_jg_ins = _make_sai2_row('chr1', 1500, 'A', 'AGGTAA', '+', summary='0.40', overrides={
+        53: '0.40', 56: '0.0', 59: '0.40', 62: '0', 65: str(1999 - 1500),
+    })
+    res_jg_ins = md_utilities.parse_spliceai2_record(row_jg_ins, 1500, 'A', 'AGGTAA', '+', vv_tx, 'NM_000800.1')
+    assert 'gain at/within inserted sequence' in res_jg_ins['outcomes'][0]['desc']
+
+    # Abolished anchors reject 0.09 and accept 0.10
+    row_ab_09 = _make_sai2_row('chr1', 1101, 'G', 'A', '+', summary='0.09', overrides={
+        17: '0.09', 20: '0.90', 23: '0.81', 26: '0',
+        68: '0.09', 71: '0.90', 74: '0.81', 77: '0', 80: str(1999 - 1101),
+    })
+    _, act_09, _, _, jl_09 = md_utilities._decode_spliceai2_blocks(row_ab_09, 1101)
+    assert md_utilities._get_spliceai2_abolished_anchors(tx_exons, act_09, jl_09, 1101, 1101) == set()
+
+    # (c) Option 2A: linear-usage altScale cubed with ref >= 0.30; unchanged 1.0 when ref < 0.30 or no JL
+    # Measured JL ref=0.90 -> alt=0.72 => (0.72/0.90)**3 = 0.512
+    row_scale_ok = _make_sai2_row('chr1', 2120, 'G', 'A', '+', summary='0.40', overrides={
+        53: '0.40', 56: '0.02', 59: '0.42', 62: str(1101 - 2120), 65: str(2999 - 2120),  # Ex2 skipping
+        68: '0.18', 71: '0.90', 74: '0.72', 77: '0', 80: str(2999 - 2120),               # Ex2->Ex3 JL
+    })
+    res_scale_ok = md_utilities.parse_spliceai2_record(row_scale_ok, 2120, 'G', 'A', '+', vv_tx, 'NM_000800.1')
+    ex2_ok = [e for e in res_scale_ok['exons'] if e['num'] == 2][0]
+    assert abs(ex2_ok['altScale'] - 0.512) < 1e-6
+
+    # Measured JL ref=0.25 (< 0.30) -> altScale stays untouched (omitted / 1.0)
+    row_scale_lowref = _make_sai2_row('chr1', 2120, 'G', 'A', '+', summary='0.40', overrides={
+        53: '0.40', 56: '0.02', 59: '0.42', 62: str(1101 - 2120), 65: str(2999 - 2120),
+        68: '0.20', 71: '0.25', 74: '0.05', 77: '0', 80: str(2999 - 2120),
+    })
+    res_scale_lowref = md_utilities.parse_spliceai2_record(row_scale_lowref, 2120, 'G', 'A', '+', vv_tx, 'NM_000800.1')
+    ex2_lowref = [e for e in res_scale_lowref['exons'] if e['num'] == 2][0]
+    assert 'altScale' not in ex2_lowref
+
+    # No flanking JL at all -> altScale stays untouched (no fake 1 - sum(skipDeltas))
+    ex2_nojl = [e for e in res_wt45_skip['exons'] if e['num'] == 2][0]
+    assert 'altScale' not in ex2_nojl
+
+    # (d) Option 3A: sign-isolated Exon skipping DL/AL binding (never bleeds onto co-located DG or unmeasured ticks)
+    row_sign_iso = _make_sai2_row('chr1', 2120, 'G', 'GTT', '+', summary='0.75', overrides={
+        5: '0.40', 8: '0.00', 11: '0.40', 14: '0',                                       # co-located DG at 2120
+        17: '0.75', 20: '0.90', 23: '0.15', 26: '0',                                     # causal DL at Ex2 c5 (2120)
+        53: '0.55', 56: '0.01', 59: '0.56', 62: str(1101 - 2120), 65: str(2999 - 2120),  # Ex2 skipping (o1)
+    })
+    res_sign_iso = md_utilities.parse_spliceai2_record(row_sign_iso, 2120, 'G', 'GTT', '+', vv_tx, 'NM_000800.1')
+    assert res_sign_iso['outcomes'][0]['id'] == 'o1'
+    assert res_sign_iso['outcomes'][0]['sDelta'] == '-0.75'
+    assert res_sign_iso['outcomes'][0]['sSub'] == '(DL, +0)'
+    sites_at_2120 = [s for s in res_sign_iso['sites1D'] if s['type'] == 'don' and s['pos'] == 2120]
+    assert len(sites_at_2120) == 2
+    dl_site = [s for s in sites_at_2120 if s['alt'] < s['ref']][0]
+    dg_site = [s for s in sites_at_2120 if s['alt'] > s['ref']][0]
+    assert 'o1' in dl_site['oids']
+    assert 'o1' not in dg_site['oids']
+    unm_ex2_acc = [s for s in res_sign_iso['sites1D'] if s['type'] == 'acc' and s['pos'] == 1999][0]
+    assert unm_ex2_acc.get('unmeasured') is True
+    assert 'o1' not in unm_ex2_acc['oids']
 
 ## Deprecated - function managed by missense_visual API, not used in MobiDetails anymore
 
