@@ -9,12 +9,16 @@
 ---
 
 ## Table des matières
+
 1. [Vue d'ensemble : ce que la branche apporte et ce qu'elle laisse intact](#1-vue-densemble--ce-que-la-branche-apporte-et-ce-quelle-laisse-intact)
 2. [Les 84 colonnes du TSV SpliceAI2, et un exemple réel décodé](#2-les-84-colonnes-du-tsv-spliceai2-et-un-exemple-réel-décodé)
-3. [Le backend pas à pas : extraits de code et raisons de chaque choix](#3-le-backend-pas-à-pas--extraits-de-code-et-raisons-de-chaque-choix)
+3. [Le backend pas à pas : extraits de code, alertes, limites structurelles et benchmark GEL](#3-le-backend-pas-à-pas--extraits-de-code-alertes-limites-structurelles-et-benchmark-gel)
+    * [3.5 Alertes brin opposé et autres `NM_`, création directe 1-clic et variants testés](#35-deux-alertes--un-gène-sur-le-brin-opposé-ou-un-autre-transcrit-nm_-du-même-gène)
+    * [3.6 Limites structurelles : TSV précalculé Top-3 face au modèle complet et au décodage de Viterbi (`decode_topk_tx`)](#36-limites-structurelles--tsv-précalculé-top-3-face-au-modèle-complet-et-au-décodage-de-viterbi-decode_topk_tx)
+    * [3.7 Validation empirique sur les 17 variants GEL RNA-seq du preprint (17/17 concordants)](#37-validation-empirique-sur-les-17-variants-gel-rna-seq-du-preprint-1717-concordants)
 4. [Ce qui est affiché, où, et pourquoi le SVG ne montre que des données réelles](#4-ce-qui-est-affiché-où-et-pourquoi-le-svg-ne-montre-que-des-données-réelles)
-5. [Le visualiseur Sashimi SVG, la piste `A C G T` et les ressources serveur](#5-le-visualiseur-sashimi-svg-la-piste-a-c-g-t-et-les-ressources-serveur)
-6. [Tests automatisés et vérifications (43/43)](#6-tests-automatisés-et-vérifications-4343)
+5. [Le visualiseur Sashimi SVG, le cercle d'abolition 1D, la piste `A C G T` et les ressources serveur](#5-le-visualiseur-sashimi-svg-le-cercle-dabolition-1d-la-piste-a-c-g-t-et-les-ressources-serveur)
+6. [Tests automatisés et vérifications (97/97)](#6-tests-automatisés-et-vérifications-9797)
 7. [Deux modifications propres à `mddev`, à ne pas envoyer en production](#7-deux-modifications-propres-à-mddev-à-ne-pas-envoyer-en-production)
 8. [Pour la suite : un serveur pour calculer SpliceAI2 à la volée sur les indels absentes (les 2 modèles Hugging Face)](#8-pour-la-suite--un-serveur-pour-calculer-spliceai2-à-la-volée-sur-les-indels-absentes-les-2-modèles-hugging-face)
 
@@ -26,17 +30,17 @@
 
 1. **Lecture du TSV précalculé SpliceAI2 en tenant compte du brin.** Le fichier fait 84 colonnes, en GRCh38, avec un jeu pour les SNV et un autre pour les indels. MobiDetails interroge le bon fichier tabix selon le type de variant, puis garde la ligne qui correspond au brin du transcrit affiché. Au passage, si un gène codant chevauchant sur le **brin opposé** reçoit un score fort (`score >= 0.25`), on le note pour pouvoir prévenir l'utilisateur.
 
-2. **Une interprétation qui ne montre que ce que le TSV contient.** Les jonctions prédites (`JG`/`JL`, la partie 2D du modèle) et les sites prédits (`DG`/`DL`/`AG`/`AL`, la partie 1D) sont replacés sur les bornes d'exons RefSeq du transcrit affiché, lues dans `VariantValidator/genes/{GENE}.json`. Aucun score n'est inventé ni extrapolé : si une valeur n'est pas dans le TSV, elle n'apparaît pas comme un chiffre à l'écran.
+2. **Une interprétation calibrée sur l'échelle `u^0.33`, qui ne montre que ce que le TSV contient.** Les jonctions prédites (`JG`/`JL`, la partie 2D du modèle) et les sites prédits (`DG`/`DL`/`AG`/`AL`, la partie 1D) sont replacés sur les bornes d'exons RefSeq du transcrit affiché, lues dans `VariantValidator/genes/{GENE}.json`. L'admission autonome est uniformisée à `>= 0.10`, la hauteur des exons altérés (`altScale`) repose sur une estimation linéaire d'usage `(max(alt, maxGain) / ref)^3` dès `ref >= 0.30`, et la règle 4 remonte aussi tout site 1D dominant non couvert (comme dans un intron géant `> 32.7 kb`). Aucun score n'est inventé ni extrapolé.
 
-3. **Deux niveaux de lecture dans l'interface.** Le tableau `#spliceai2_outcomes_table` résume les conséquences prédites sur l'ARNm. Il s'affiche dès qu'un impact est prédit et il est repris dans le rapport PDF de MobiDetails. Pour qui veut les chiffres bruts, le tableau complet `#spliceai2_full_table` (les trois meilleurs résultats de chaque catégorie, donc l'intégralité des 84 colonnes) reste disponible dans un panneau repliable, `Toggle full SpliceAI2 results`.
+3. **Deux niveaux de lecture harmonisés dans l'interface.** Le tableau `#spliceai2_outcomes_table` résume les conséquences prédites sur l'ARNm avec des cellules empilées et colorées ligne par ligne (`jLines` pour les deux jonctions d'un pseudo-exon `ExM->PE` / `PE->ExN`, `sLines` pour les 1 ou 2 sites 1D couplés au format `Δ (TYPE, ±N bp)`, sans jamais afficher les identifiants internes `o1`/`o2`). Il s'affiche dès qu'un impact est prédit et il est repris tel quel dans le rapport PDF de MobiDetails (cellules multi-lignes colorées selon le score dominant de la ligne 1). Pour qui veut les chiffres bruts, le tableau complet `#spliceai2_full_table` (les trois meilleurs résultats de chaque catégorie, soit les 84 colonnes) reste disponible dans le panneau repliable `Toggle full SpliceAI2 results`.
 
-4. **Deux alertes, réglées pour ne pas crier au loup.**
-   * **Gène sur le brin opposé (`#spliceai2_antisense_alert`)** : quand le brin opposé porte un impact `>= 0.25`, l'alerte propose un lien direct vers la fiche MobiDetails de ce variant si elle existe déjà en base (on a ajouté `c.strand` à `otherIds` pour le savoir). Sinon, elle affiche les identifiants `ENSG...` des gènes chevauchants, lus localement dans `protein_coding_genes.tsv` avec un lien Ensembl, ainsi qu'un pseudo-VCF GRCh38 prêt à copier.
-   * **Autre transcrit `NM_` du même gène (`#spliceai2_alt_tx_alert`, `|Δ| >= 0.25`)** : l'alerte ne s'affiche que si un autre `NM_` géré par MobiDetails apporte vraiment une information nouvelle, c'est-à-dire s'il possède un site canonique ou une jonction absents du `NM_` affiché, ou si l'exon touché n'a pas la même géométrie `(c3, c5)` sur les deux transcrits.
+4. **Deux alertes, réglées pour ne pas crier au loup, avec action directe en un clic.**
+    * **Gène sur le brin opposé (`#spliceai2_antisense_alert`)** : quand le brin opposé porte un impact `>= 0.25`, l'alerte propose un lien direct vers la fiche MobiDetails de ce variant si elle existe déjà en base (on a ajouté `c.strand` à `otherIds` pour le savoir). Sinon, elle affiche les identifiants `ENSG...` des gènes chevauchants, lus localement dans `protein_coding_genes.tsv` avec un lien Ensembl, ainsi qu'un pseudo-VCF GRCh38 prêt à copier.
+    * **Autre transcrit `NM_` du même gène (`#spliceai2_alt_tx_alert`, `|Δ| >= 0.25`)** : l'alerte ne s'affiche que si un autre `NM_` géré par MobiDetails apporte vraiment une information nouvelle (site canonique ou jonction absents du `NM_` affiché, ou exon de géométrie `(c3, c5)` distincte). Si le variant existe déjà sur ce transcrit, un lien direct ouvre sa fiche ; sinon, un bouton bleu `Annotate on NM_...` appelle `POST /spliceai2_create_alt_tx` (protégé par CSRF, VariantValidator `/auth_all`) pour créer et ouvrir la fiche cible en un seul clic, sans repasser par la page du gène.
 
 5. **Le visualiseur interactif `SpliceAI2-visual`, en SVG natif et sans aucune bibliothèque JavaScript supplémentaire.**
-   * Il empile les pistes `Mutant (ALT)`, `Wild-Type (REF)` et `1D Sites (ALT)`, cette dernière graduée de `0.0` à `1.0` et alimentée uniquement par les scores réels du TSV. En dessous viennent le modèle de gène RefSeq et, sur demande, une **piste de séquence `A C G T`** (l'option B de la présentation, servie par `POST /spliceai2_seq` à partir de `hg38.2bit`).
-   * Le déplacement reste fluide et ne se déforme pas : on calcule une seule fois, au chargement, une correspondance entre coordonnées génomiques et coordonnées d'affichage (`u(g) <-> g(u)`), et un `<clipPath>` délimite la zone de tracé. L'utilisateur dispose des boutons `+/-`, `±45 bp`, `Reset` et `All exons`, du zoom par `Ctrl+molette`, et d'un export **SVG** autonome de `980 x 400` sur fond blanc, signé du filigrane `MobiDetails - SpliceAI2 Visual`.
+    * Il empile les pistes `Mutant (ALT)` (intitulée `Predicted junction usage (0-1)`), `Wild-Type (REF)` et `1D Sites (ALT)`, cette dernière graduée de `0.0` à `1.0`, alimentée uniquement par les scores réels du TSV et dotée d'une règle claire d'affichage du **cercle creux d'abolition** dès qu'un site chute sous `0.03` ou qu'un site fort (`WT >= 0.50`) s'effondre à `ALT <= 0.05` (`>= 99,9 %` de perte linéaire). Les exons canoniques dont la hauteur est réduite portent une infobulle explicative, et le panneau `Show More...` rassemble des repères concrets `u^0.33`, les taux de validation GEL RNA-seq (Fig. 4f) et les limites Top-3 / rétention d'intron. En dessous viennent le modèle de gène RefSeq et, sur demande, une **piste de séquence `A C G T`** (servie par `POST /spliceai2_seq` à partir de `hg38.2bit`).
+    * Le déplacement reste fluide et ne se déforme pas : on calcule une seule fois, au chargement, une correspondance entre coordonnées génomiques et coordonnées d'affichage (`u(g) <-> g(u)`), et un `<clipPath>` délimite la zone de tracé. L'utilisateur dispose des boutons `+/-`, `±45 bp`, `Reset` et `All exons`, du zoom par `Ctrl+molette`, et d'un export **SVG** autonome de `980 x 400` sur fond blanc, signé du filigrane `MobiDetails - SpliceAI2 Visual`.
 
 Le diagramme ci-dessous résume l'architecture bout en bout de la branche : ressources disque locales interrogées en lecture seule, modules Python impliqués, séparation stricte entre `external_data` (format JSON de l'API inchangé) et `internal_data`, puis composants rendus côté navigateur dans `variant.html` et `md_variant.js`.
 
@@ -54,9 +58,9 @@ flowchart TD
         API["api.py : variant() - bloc SpliceAI2 + SQL otherIds (c.strand) & result_all_genes"]
         MDU_TAB["md_utilities.py : get_value_from_tabix_file() (SpliceAI2 & SpliceAI2Bed)"]
         MDU_VV["md_utilities.py : get_gene_exons_from_vv_json() (ouverture unique)"]
-        MDU_PARSE["md_utilities.py : parse_spliceai2_record() (règles 1-4 + plotData)"]
+        MDU_PARSE["md_utilities.py : parse_spliceai2_record() (règles 1-4 >= 0.10, jLines/sLines, plotData)"]
         MDU_ALERTS["md_utilities.py : build_spliceai2_antisense_info() & find_spliceai2_alt_transcripts()"]
-        AJAX["ajax.py : POST /spliceai2_seq (CSRF, regex, twobitreader <= 600 bp)"]
+        AJAX["ajax.py : POST /spliceai2_seq (hg38.2bit) & POST /spliceai2_create_alt_tx (CSRF, VV /auth_all)"]
     end
 
     subgraph CONTRACT["3. Structures de données Jinja2 / API"]
@@ -65,10 +69,10 @@ flowchart TD
     end
 
     subgraph FRONT["4. Interface variant.html et moteur client md_variant.js (ES5)"]
-        UI_BANNERS["2 bandeaux W3.CSS : #spliceai2_antisense_alert & #spliceai2_alt_tx_alert"]
-        UI_TABLES["3 tables : #splicing_table, #spliceai2_outcomes_table (+ PDF), #spliceai2_full_table (84 cols)"]
-        UI_SVG["Bloc SVG #sai2_visual_block (#sai2_svg) : ALT, REF, 1D Sites, RefSeq, piste A C G T"]
-        JS["md_variant.js : carte u(g), zoom/pan, export SVG, cache 500 bp + vérification REF"]
+        UI_BANNERS["2 bandeaux W3.CSS : #spliceai2_antisense_alert & #spliceai2_alt_tx_alert (bouton 1-clic NM_)"]
+        UI_TABLES["3 tables : #splicing_table, #spliceai2_outcomes_table (cellules empilées + PDF), #spliceai2_full_table (84 cols)"]
+        UI_SVG["Bloc SVG #sai2_visual_block (#sai2_svg) : ALT, REF, 1D Sites (cercle d'abolition), RefSeq, piste A C G T"]
+        JS["md_variant.js : carte u(g), zoom/pan, export SVG, cache 500 bp + REF, annotate_spliceai2_alt_tx()"]
     end
 
     D_SNV --> MDU_TAB
@@ -95,8 +99,9 @@ flowchart TD
     INT --> UI_TABLES
     INT --> UI_SVG
     UI_SVG <--> JS
+    UI_BANNERS <--> JS
     JS -->|"POST X-CSRFToken"| AJAX
-    AJAX -->|"JSON {chrom, start, end, seq}"| JS
+    AJAX -->|"JSON {seq} ou {mobidetails_id, url}"| JS
 
     classDef disk fill:#f1f5f9,stroke:#475569,color:#0f172a,stroke-width:1.5px
     classDef backend fill:#eff6ff,stroke:#2563eb,color:#1e3a8a,stroke-width:1.5px
@@ -111,29 +116,32 @@ flowchart TD
 
 ### 1.2 Ce qui ne change pas (aucune régression attendue)
 
-* **Aucune nouvelle dépendance.** Côté Python, `requirements.txt` n'a pas bougé : tout repose sur `tabix`, `twobitreader`, `Flask-WTF`, `PyYAML` et `psycopg2`, déjà présents. Côté navigateur, le code est écrit en JavaScript ES5 strict (ni `let`, ni `const`, ni `=>`, ni backticks) et s'appuie uniquement sur W3.CSS et sur l'instance DataTables 1.11.5 déjà en place.
-* **Compatibilité stricte avec Python 3.6.8.** Tous les fichiers `.py` passent `ast.parse(..., feature_version=(3, 6))` : pas d'opérateur `:=`, pas d'annotations PEP 604/585, et le formatage se fait avec `.format()`.
+* **Aucune nouvelle dépendance.** Côté Python, `requirements.txt` n'a pas bougé : tout repose sur `tabix`, `twobitreader`, `Flask-WTF`, `PyYAML`, `urllib3` et `psycopg2`, déjà présents. Côté navigateur, le code est écrit en JavaScript ES5 strict (ni `let`, ni `const`, ni `=>`, ni backticks) et s'appuie uniquement sur W3.CSS et sur l'instance DataTables 1.11.5 déjà en place.
+* **Compatibilité stricte avec Python 3.6.8.** Tous les fichiers `.py` modifiés ou ajoutés pour SpliceAI2 passent `ast.parse(..., feature_version=(3, 6))` : pas d'opérateur `:=`, pas de f-strings dans le code SpliceAI2, pas d'annotations PEP 604/585, et le formatage se fait avec `.format()`.
 * **Le format JSON `external_data` est inchangé.** La seule clé SpliceAI2 qui y figure est l'historique `external_data['splicingPredictions']['spliceai2Summary']`, ce qui ne casse aucun client de l'API. Toutes les nouvelles structures sont rangées dans `internal_data['splicingPredictions']` : `spliceai2SummaryColor`, `spliceai2Top1D`, `spliceai2Visual`, `spliceai2Antisense` et `spliceai2AltTranscripts`.
-* **Les routes de création et l'ancien `SpliceAI-visual` sont intacts.** Rien n'a été modifié dans `api_variant_g_create`, `api_create_vcf_str`, le bedGraph SpliceAI v1.3, IGV.js ou AbSplice.
-* **Style et sécurité.** Les nouveaux panneaux d'alerte sont de simples blocs W3.CSS qui laissent l'auto-échappement Jinja2 actif. La macro `danger()` a été volontairement laissée de côté, parce qu'elle passe par `{% autoescape false %}`. L'endpoint `POST /spliceai2_seq` valide ses paramètres par expressions régulières et profite de la protection CSRF déjà configurée dans l'application.
+* **Les routes publiques de création et l'ancien `SpliceAI-visual` sont intacts.** Rien n'a été modifié dans `api_variant_g_create`, `api_create_vcf_str`, le bedGraph SpliceAI v1.3, IGV.js ou AbSplice. La création directe d'un autre transcrit `NM_` passe par une route dédiée protégée par CSRF dans `ajax.py` (`POST /spliceai2_create_alt_tx`), sans modifier l'API REST publique.
+* **Style et sécurité.** Les nouveaux panneaux d'alerte sont de simples blocs W3.CSS qui laissent l'auto-échappement Jinja2 actif (sans passer par `danger()`, qui utilise `{% autoescape false %}`). Les endpoints `POST /spliceai2_seq` et `POST /spliceai2_create_alt_tx` valident leurs paramètres par expressions régulières strictes (`re.ASCII` + `\Z`) et profitent de la protection CSRF déjà configurée dans l'application.
 
 ### 1.3 Fichiers modifiés ou ajoutés par rapport à `origin/master`
+
+Mesure exacte obtenue avec `git diff --numstat origin/master..9b4fa7a -- MobiDetailsApp tests` :
 
 | Fichier | Type | Ce qui change | Diff exact (`--numstat`) |
 |---|---|---|---|
 | `MobiDetailsApp/sql/md_resources.yaml` | Modifié | Ajout de `urls.ensembl_g`, pour les liens Ensembl Gene de l'alerte sur le brin opposé | `+1 / -0` |
-| `MobiDetailsApp/md_utilities.py` | Modifié | Lecture tabix SpliceAI2 selon le brin, cache de `protein_coding_genes.tsv`, lecture de `{GENE}.json` en une seule ouverture, décodage des 84 colonnes et règles d'interprétation (filtre des échos préexistants, extension d'exon à `300 bp` par défaut ou `1 000 bp` quand la borne canonique est abolie via `_get_spliceai2_abolished_anchors`, exitrons, appariement des sites 1D, fusion des boîtes en double, arcs des pertes non canoniques), cadrage `local_exons`/`coreRegion` et détection des autres `NM_`. Le fichier contient aussi les 2 contournements propres à `mddev`, à retirer avant la production | `+2103 / -6` |
-| `MobiDetailsApp/api.py` | Modifié | Remplissage de `internal_data`, ajout de `c.strand` dans `otherIds`, correction du test `mapped_canonical`, sélection de `canonical`/`variant_creation` dans `result_all_genes`, et bloc `# SpliceAI2` dans `variant()` | `+111 / -31` |
-| `MobiDetailsApp/ajax.py` | Modifié | Nouvel endpoint `POST /spliceai2_seq`, qui renvoie au plus `600 bp` de séquence GRCh38 lue dans `hg38.2bit` avec `twobitreader` | `+60 / -1` |
-| `MobiDetailsApp/templates/md/variant.html` | Modifié | Alertes brin opposé et autres `NM_`, ligne dans `#splicing_table`, tableaux `#spliceai2_outcomes_table` et `#spliceai2_full_table`, barre d'outils et conteneur SVG `#sai2_visual_block`, cache-buster `?20261211f` | `+191 / -18` |
+| `MobiDetailsApp/md_utilities.py` | Modifié | Lecture tabix SpliceAI2 selon le brin, cache `protein_coding_genes.tsv`, lecture unique de `{GENE}.json`, décodage des 84 colonnes et règles calibrées (`>= 0.10` autonome, toujours `Cryptic` + `, basal WT usage`/`, basal WT skipping` à `ref >= 0.40`, `altScale = (max(alt, maxGain)/ref)^3` dès `ref >= 0.30`, liaison 1D `DL`/`AL` causale sur saut d'exon, règle 4 sur `top_1d` non couvert et intron géant `> 32.7 kb`, cellules empilées `jLines`/`sLines` avec `_sai2_bp_offset`, filtre anti-écho, plafond `300 / 1 000 bp`, `local_exons`/`coreRegion`, autres `NM_`). Contient aussi les 2 contournements `mddev` à retirer avant production | `+2239 / -6` |
+| `MobiDetailsApp/api.py` | Modifié | Remplissage de `internal_data`, ajout de `c.strand` dans `otherIds`, correction du test `mapped_canonical`, sélection de `canonical`/`variant_creation` dans `result_all_genes`, et bloc `# SpliceAI2` dans `variant()` (inchangé depuis `fc1c422`, `external_data` intact) | `+111 / -31` |
+| `MobiDetailsApp/ajax.py` | Modifié | Deux endpoints AJAX protégés par CSRF : `POST /spliceai2_seq` (`<= 600 bp` depuis `hg38.2bit` via `twobitreader`) et `POST /spliceai2_create_alt_tx` (création directe en un clic d'un autre transcrit `NM_` via DB short-circuit, VariantValidator `/auth_all` et `create_var_vv(..., caller='cli')`) | `+336 / -1` |
+| `MobiDetailsApp/templates/md/variant.html` | Modifié | Alertes brin opposé et autres `NM_` (bouton bleu `Annotate on {{ alt.refseq }}`), ligne `#splicing_table`, tableau `#spliceai2_outcomes_table` (`31%/23%/16%/30%`, cellules empilées `.sai2-cell-line`), `#spliceai2_full_table` (`cube-root score in [0-1]`), panneau `Show More...` enrichi (exemples `u^0.33`, GEL Fig. 4f, cercle d'abolition 1D, limites Top-3/IR), conteneur `#sai2_visual_block`, cache-buster `?20261213c` | `+191 / -18` |
 | `MobiDetailsApp/templates/base.html` | Modifié | Cache-buster `?20261211` sur `md.css` | `+1 / -1` |
-| `MobiDetailsApp/static/javascript/md_variant.js` | Modifié | Export PDF de `#spliceai2_outcomes_table` et tout le moteur Sashimi SVG : carte de coordonnées `u(g)`, cadrage automatique `get_sai2_auto_range`, étiquette du variant en `Arial` 9.5, `resolve_corner_anchor` capable de lire des `oid` joints par virgule, `<clipPath>`, zoom et déplacement, export SVG, piste `A C G T` avec cache par blocs de 500 bp | `+1945 / -8` |
-| `MobiDetailsApp/static/styles/md.css` | Modifié | Styles compatibles W3.CSS pour `#sai2_toolbar`, `#sai2_plot_wrap`, `#sai2_hover_tip`, `.sai2-dragging`, `#spliceai2_outcomes_table` et `.sai2-seq-base` | `+143 / -0` |
-| `tests/test_md_utilities.py` | Modifié | 9 tests Python purs pour SpliceAI2 : brin `-`, pseudo-exon, exon 14 réel de *MET*, cadrage `coreRegion`/`autoRegion` avec un intron de 60 kb, gènes chevauchants `MUTYH`/`TOE1`, ouverture unique du JSON VariantValidator, autres `NM_` sans bruit, une série de 6 cas de non-régression dont `MET:c.-14-17T>A`, et le contrôle du plafond `300 bp / 1 000 bp` sur 5 cas `+`/`-` (total `43/43` tests SpliceAI2) | `+1182 / -0` |
-| `tests/test_spliceai2_seq.py` | **Nouveau** | 22 tests isolés pour `POST /spliceai2_seq` : validation, CSRF, découpage 0-based avec `twobitreader`, réponses HTTP 400/404/405/503, présence de `plotData.ref/alt` | `+445 / -0` |
-| `tests/test_spliceai2_acgt_js.js` | **Nouveau** | 12 tests Node.js (`vm.runInNewContext`) : piste `A C G T` (`GT`/`AG` sur brins `+` et `-`, `True Genomic Scale`, couleurs IGV, indels en complément inverse, contrôle de `REF`, cache de 500 bp), cadrages `coreRegion`/`autoRegion`, étiquette du variant, export SVG, et ancrage par `resolve_corner_anchor` sur un `oid` fusionné `'o1,o2'` | `+821 / -0` |
+| `MobiDetailsApp/static/javascript/md_variant.js` | Modifié | Export PDF multi-lignes de `#spliceai2_outcomes_table` (`convert_dt`), moteur Sashimi SVG (`Predicted junction usage (0-1)`, carte `u(g)`, infobulles d'exons réduits, règle A du cercle creux d'abolition 1D, `resolve_corner_anchor`, `<clipPath>`, zoom/pan, export SVG, piste `A C G T` par blocs de `500 bp` + vérification `REF`) et helper DOM ES5 `annotate_spliceai2_alt_tx()` | `+2143 / -10` |
+| `MobiDetailsApp/static/styles/md.css` | Modifié | Styles W3.CSS pour `#sai2_toolbar`, `#sai2_plot_wrap`, `#sai2_hover_tip`, `.sai2-dragging`, `#spliceai2_outcomes_table`, `.sai2-cell-line` et `.sai2-seq-base` | `+149 / -0` |
+| `tests/test_md_utilities.py` | Modifié | 14 tests Python purs pour SpliceAI2 (brin `-`, pseudo-exon, `MET` exon 14 réel, cadrage `coreRegion`, `MUTYH`/`TOE1`, ouverture unique JSON, autres `NM_`, série non-régression, plafond `300/1 000 bp`, calibration scientifique `u^0.33`, règle 4 `top_1d` non couvert, cellules `jLines`/`sLines`, cas réels `MUTYH`/`TOE1` et `MET` exons 13/14/10) + 11 tests tabix existants | `+2117 / -0` |
+| `tests/test_spliceai2_seq.py` | **Nouveau** | 22 tests pytest isolés pour `POST /spliceai2_seq` (CSRF, validation regex, 0-based `twobitreader`, HTTP 400/404/405/503, `plotData.ref/alt`) | `+445 / -0` |
+| `tests/test_spliceai2_alt_tx.py` | **Nouveau** | 45 tests pytest isolés pour `POST /spliceai2_create_alt_tx` (CSRF, maintenance 503, regex `re.ASCII`, DB short-circuit, VV `/auth_all` HTTP `>= 400` / non-dict / version exacte, contexte utilisateur sans mutation de `g.user`, garde `id > 0`, rollback + `close_db()`, parité d'URL avec le JS) | `+1088 / -0` |
+| `tests/test_spliceai2_acgt_js.js` | **Nouveau** | 16 tests Node.js (`vm.runInNewContext`) + contrôle ES5 : piste `A C G T`, cadrages, `resolve_corner_anchor`, en-tête `Predicted junction usage (0-1)`, `convert_dt` multi-lignes, `annotate_spliceai2_alt_tx` (sécurité DOM/XSS/allowlist) et règle A du cercle creux d'abolition 1D | `+1537 / -0` |
 
-> **Total `git diff --stat origin/master`** : les **11 fichiers d'application et de tests** ci-dessus totalisent **`+7003 / -65`**. Le dossier `doc/` rassemble ce guide illustré (`doc/SPLICEAI2_VISUAL_IMPLEMENTATION.md`), la présentation HTML interactive (`doc/spliceai2_presentation_david.html`) et les 18 illustrations de `doc/img/spliceai2/`.
+> **Total `git diff --numstat origin/master..9b4fa7a -- MobiDetailsApp tests`** : les **12 fichiers d'application et de tests** ci-dessus totalisent **`+10 358 / -67`** (`+5 171 / -67` sur les 8 fichiers applicatifs et `+5 187 / -0` sur les 4 suites de tests, soit **97 tests automatisés dédiés**). Le dossier `doc/` rassemble ce guide illustré (`doc/SPLICEAI2_VISUAL_IMPLEMENTATION.md`), la présentation HTML interactive (`doc/spliceai2_presentation_david.html`) et les 18 illustrations de `doc/img/spliceai2/`.
 
 ---
 
@@ -142,6 +150,7 @@ flowchart TD
 ### 2.1 Organisation des 84 colonnes (index 0-based `0..83`)
 
 Chaque ligne des fichiers `snv/chr{chr}.filtered.tsv.bgz` et `indel/chr{chr}.filtered.tsv.bgz` compte exactement **84 colonnes** séparées par des tabulations. Elles se regroupent en quatre familles :
+
 * **5 colonnes d'identification (`0..4`)** : le variant lui-même et le brin du gène codant pour lequel il a été scoré.
 * **4 blocs 1D de 12 colonnes (`5..52`)**, un par catégorie de site (`DG`, `DL`, `AG`, `AL`). Chaque bloc donne les 3 sites les plus touchés, rangés par `delta` décroissant. Pour un bloc commençant à `base`, on trouve dans l'ordre les trois deltas (`base+0..2`), les trois scores sauvages WT/REF (`base+3..5`), les trois scores mutants MT/ALT (`base+6..8`), puis les trois distances génomiques signées au variant (`base+9..11`).
 * **2 blocs 2D de 15 colonnes (`53..82`)**, un pour les jonctions gagnées (`JG`) et un pour les jonctions perdues (`JL`). Même principe, avec les 3 jonctions les plus touchées : deltas (`base+0..2`), scores REF (`base+3..5`), scores ALT (`base+6..8`), distance au site donneur (`base+9..11`) et distance au site accepteur (`base+12..14`).
@@ -188,20 +197,22 @@ Chaque ligne des fichiers `snv/chr{chr}.filtered.tsv.bgz` et `indel/chr{chr}.fil
 
 #### Les trois niveaux de score et leurs couleurs (`md_resources.yaml:1081-1083`, `md_utilities.py:1213-1225`)
 
-Les trois seuils configurés sont `spliceai2_min = 0.1`, `spliceai2_mid = 0.25` et `spliceai2_max = 0.5`. Ils ne sortent pas de nulle part : ils reprennent les paliers que le preprint SpliceAI2 utilise dans ses Figures 3 et 4, à partir de la sélection purificatrice dans les grandes cohortes, de la protéomique plasmatique de l'UK Biobank et des maladies rares de Genomics England. Le détail est donné à la fin de la [Section 3.4](#34-traduire-les-prédictions-en-conséquences-dépissage-parse_spliceai2_record-md_utilitiespy3761-4981).
+Les trois seuils configurés sont `spliceai2_min = 0.1`, `spliceai2_mid = 0.25` et `spliceai2_max = 0.5`. Ils ne sortent pas de nulle part : ils reprennent les paliers que le preprint SpliceAI2 utilise dans ses Figures 3 et 4, à partir de la sélection purificatrice dans les grandes cohortes, de la protéomique plasmatique de l'UK Biobank et des maladies rares de Genomics England. Le détail (y compris les taux de validation RNA-seq de la Figure 4f) est donné à la fin de la [Section 3.4](#34-traduire-les-prédictions-en-conséquences-dépissage-parse_spliceai2_record-md_utilitiespy3766-5118).
 
 La fonction `get_splice_predictor_color('spliceai2', val)` utilise des inégalités strictes : au-dessus de `0.5` le score est rouge (`#FF0000`), au-dessus de `0.25` orange (`#FF6020`), au-dessus de `0.1` jaune (`#FFA020`), et vert (`#00A020`) pour tout ce qui reste à `0.1` ou moins.
 
 ### 2.2 Exemple réel décodé : `NM_000245.4(MET):c.3028+1G>A`
 
-Cet exemple est une vraie ligne du fichier tabix GRCh38, reprise telle quelle dans le test unitaire `tests/test_md_utilities.py:1817-1867`. Il montre bien comment une seule mutation, qui détruit le site donneur canonique de l'exon 14 de *MET*, produit à la fois un saut d'exon et deux sites donneurs cryptiques qui entrent en compétition.
+Cet exemple est une vraie ligne du fichier tabix GRCh38, reprise telle quelle dans le test unitaire `tests/test_md_utilities.py:1819-1878`. Il montre bien comment une seule mutation, qui détruit le site donneur canonique de l'exon 14 de *MET*, produit à la fois un saut d'exon et deux sites donneurs cryptiques qui entrent en compétition.
+
 * **Le variant** : `chr7:116771990 G>A`, brin `+`, score résumé `0.9` (colonne `83`).
 * **Les exons RefSeq voisins sur `NM_000245.4`** :
-  * **Exon 13** : `116771500..116771654`. Son site donneur, au sens de STAR, est `c5 = 116771655`, à `-335 bp` du variant.
-  * **Exon 14** : `116771849..116771989`, soit `141 bp`. Son accepteur est `c3 = 116771848` (`-142 bp`) et son donneur `c5 = 116771990` (`+0 bp`), c'est-à-dire exactement la base mutée.
-  * **Exon 15** : `116774881..116775111`. Son accepteur est `c3 = 116774880`, à `+2890 bp`.
+    * **Exon 13** : `116771500..116771654`. Son site donneur, au sens de STAR, est `c5 = 116771655`, à `-335 bp` du variant.
+    * **Exon 14** : `116771849..116771989`, soit `141 bp`. Son accepteur est `c3 = 116771848` (`-142 bp`) et son donneur `c5 = 116771990` (`0 bp`), c'est-à-dire exactement la base mutée.
+    * **Exon 15** : `116774881..116775111`. Son accepteur est `c3 = 116774880`, à `+2890 bp`.
 
 **Les valeurs brutes des 84 colonnes :**
+
 * `0..4` (Meta) : `['chr7', '116771990', 'G', 'A', '+']`
 * `5..16` (DG) : `['0.4', '0.25', '0.04', '0.08', '0.02', '0.01', '0.48', '0.27', '0.05', '-79', '129', '-64']`
 * `17..28` (DL) : `['0.9', '0.02', '0.01', '0.9', '0.89', '0.88', '0.0', '0.87', '0.87', '0', '-335', '3122']`
@@ -213,31 +224,33 @@ Cet exemple est une vraie ligne du fichier tabix GRCh38, reprise telle quelle da
 
 **Ce que `parse_spliceai2_record` en tire :**
 
-| ID | Signal lu dans le TSV | Coordonnées `gPos = pos + dist` | Conséquence (`feat`) | Delta 2D (`jSub`) | Site 1D associé (`sDelta`, `sSub`) | Effet sur l'ARNm et sur le cadre de lecture |
+| ID interne | Signal lu dans le TSV | Coordonnées `gPos = pos + dist` | Conséquence (`feat`) | Delta 2D (`jLines`) | Site(s) 1D associé(s) (`sLines`) | Effet sur l'ARNm et sur le cadre de lecture |
 |---|---|---|---|---|---|---|
-| `o1` | `JG[1]` | `116771655` (Ex13 `c5`) -> `116774880` (Ex15 `c3`) | `Exon 14 skipping:` | `+0.56` (`from 0.08 to 0.64`) | `-` | `-141 bp deletion of Exon 14` (**`multiple of 3 bp, frame-preserving length`**) |
-| `o2` | `JG[2]` + `DG[1]` | `116771911` (Ex14 `-79`) -> `116774880` (Ex15 `c3`) | `Cryptic 5'ss (Exon 14, -79 bp):` | `+0.42` (`from 0.07 to 0.48`) | `+0.40` (`DG, -79`) | `-79 bp exon truncation at Exon 14 5'ss` (**`not a multiple of 3 bp, frameshift if coding`**) |
-| `o3` | `JG[3]` + `DG[2]` | `116772119` (Ex14 `+129`) -> `116774880` (Ex15 `c3`) | `Cryptic 5'ss (Exon 14, +129 bp):` | `+0.27` (`from 0.02 to 0.28`) | `+0.25` (`DG, +129`) | `+129 bp exon extension at Exon 14 5'ss` (**`multiple of 3 bp, frame-preserving length; check PTC`**) |
-| `l1` | `JL[1]` + `DL[1]` | `116771990` (Ex14 `c5`) -> `116774880` (Ex15 `c3`) | `Canonical loss (Exon 14->Exon 15):` | `-0.87` (`from 0.87 to 0.00`) | `-0.90` (`DL, +0`) | Perte complète : comme `alt < 0.02`, la jonction devient un arc fantôme (`lostGhost: True`) dans `altJxns` |
-| `l2` | `JL[2]` + `AL[1]` | `116771655` (Ex13 `c5`) -> `116771848` (Ex14 `c3`) | `Canonical loss (Exon 13->Exon 14):` | `-0.20` (`from 0.87 to 0.67`) | `-0.12` (`AL, -142`) | Sert à calculer la hauteur réduite de l'exon 14, `altScale = round(0.67 / 0.87, 3) = 0.77`, tirée directement des scores du TSV. Les exons 13 et 15 restent à `1.0` |
+| `o1` | `JG[1]` + `DL[1]`/`AL[1]` | `116771655` (Ex13 `c5`) -> `116774880` (Ex15 `c3`) | `Exon 14 skipping:` | `+0.56 (from 0.08 to 0.64)` | `-0.90 (DL, 0 bp)` / `-0.12 (AL, -142 bp)` | `-141 bp deletion of Exon 14` (**`multiple of 3 bp, frame-preserving length`**) ; les pertes 1D causales de l'exon sauté sont reliées en `sLines` |
+| `o2` | `JG[2]` + `DG[1]` | `116771911` (Ex14 `-79`) -> `116774880` (Ex15 `c3`) | `Cryptic 5'ss (Exon 14, -79 bp):` | `+0.42 (from 0.07 to 0.48)` | `+0.40 (DG, -79 bp)` | `-79 bp exon truncation at Exon 14 5'ss` (**`not a multiple of 3 bp, frameshift if coding`**) |
+| `o3` | `JG[3]` + `DG[2]` | `116772119` (Ex14 `+129`) -> `116774880` (Ex15 `c3`) | `Cryptic 5'ss (Exon 14, +129 bp):` | `+0.27 (from 0.02 to 0.28)` | `+0.25 (DG, +129 bp)` | `+129 bp exon extension at Exon 14 5'ss` (**`multiple of 3 bp, frame-preserving length; check PTC`**) |
+| `l1` | `JL[1]` + `DL[1]` | `116771990` (Ex14 `c5`) -> `116774880` (Ex15 `c3`) | `Canonical loss (Exon 14->Exon 15):` | `-0.87 (from 0.87 to 0.00)` | `-0.90 (DL, 0 bp)` | Perte complète : comme `alt < 0.02`, la jonction devient un arc fantôme (`lostGhost: True`) dans `altJxns` |
+| `l2` | `JL[2]` + `AL[1]` | `116771655` (Ex13 `c5`) -> `116771848` (Ex14 `c3`) | `Canonical loss (Exon 13->Exon 14):` | `-0.20 (from 0.87 to 0.67)` | `-0.12 (AL, -142 bp)` | Sert à calculer la hauteur linéaire estimée de l'exon 14, `altScale = round((0.67 / 0.87) ** 3, 3) = 0.457` (`ref >= 0.30`). Les exons 13 et 15 restent à `1.0` |
 
-Deux petits libellés complètent l'affichage :
+Les identifiants `o1..o3`, `l1..l2` ne servent qu'au filtrage interne du SVG et n'apparaissent jamais dans le texte affiché à l'écran. Deux libellés complètent l'affichage :
+
 * `top1DTag`, montré dans `#splicing_table`, vaut ici `'DL, +0'`.
 * `optLabel`, qui alimente le menu `Display:`, donne par exemple `Exon 14 skipping (-141 bp, in-frame)`.
 
 ![Vue produit complète de MobiDetails pour NM_000245.4(MET):c.3028+1G>A](img/spliceai2/ui_met_ex14_full_product.png)
 
-*Figure 2.2 - Rendu complet de l'interface MobiDetails pour `NM_000245.4(MET):c.3028+1G>A` : en haut, la ligne SpliceAI2 insérée dans `#splicing_table` (`0.90 (DL, +0)`) ; au centre, les 4 colonnes du tableau interprété `#spliceai2_outcomes_table` (`o1`, `o2`, `o3`, `l1`, `l2`) suivies du bouton cliquable `Toggle full SpliceAI2 results` ; en bas, le bloc `#sai2_visual_block` avec sa barre d'outils `#sai2_toolbar` (`Display:`, `Scale:`, `-`, `+`, `±45 bp`, `Reset`, `All exons`, `SVG`), le diagramme Sashimi `#sai2_svg` et la ligne de lecture `#sai2_readout_line`.*
+*Figure 2.2 - Rendu complet de l'interface MobiDetails pour `NM_000245.4(MET):c.3028+1G>A` : en haut, la ligne SpliceAI2 insérée dans `#splicing_table` (`0.90 (DL, +0)`) ; au centre, les 4 colonnes harmonisées de `#spliceai2_outcomes_table` (`31% / 23% / 16% / 30%`, dont les deux sites 1D causaux empilés `-0.90 (DL, 0 bp)` et `-0.12 (AL, -142 bp)` sur le saut d'exon 14) suivies du bouton `Toggle full SpliceAI2 results` ; en bas, `#sai2_visual_block` avec l'intitulé `Predicted junction usage (0-1)`, la hauteur réduite `altScale = 0.457` de l'exon 14 et la ligne de lecture `#sai2_readout_line`.*
 
 ---
 
-## 3. Le backend pas à pas : extraits de code et raisons de chaque choix
+## 3. Le backend pas à pas : extraits de code, alertes, limites structurelles et benchmark GEL
 
 ### 3.1 Lire la bonne ligne du TSV : SNV ou indel, BED de couverture, brin et gène sur le brin opposé
 
 Tout commence dans le bloc `# SpliceAI2` de `variant()`, dans `MobiDetailsApp/api.py`. Le backend choisit d'abord le jeu de fichiers : `snv` pour une substitution (`dna_type == 'substitution'`), `indel` pour tout le reste. Il fabrique ensuite une petite copie du dictionnaire des caractéristiques du variant, `spliceai2_vf = dict(variant_features)`, à laquelle il ajoute le brin du gène. On évite ainsi de modifier le dictionnaire partagé avec les prédicteurs appelés plus loin, comme AbSplice.
 
 On interroge d'abord le TSV filtré, et seulement ensuite le BED de couverture : quand un score non nul existe, il est trouvé dès la première lecture et on économise un second accès disque. Quand le TSV ne renvoie rien, deux situations très différentes se présentent :
+
 * **Pour un SNV**, l'absence dans le TSV (`'No match in SpliceAI2'`) peut vouloir dire deux choses. Soit le variant est bien dans une région scorée et son effet est nul, soit la région n'a tout simplement pas été calculée. Pour trancher, MobiDetails consulte l'index de couverture `snv/spliceai2_covered.bed.gz` (cas `SpliceAI2Bed` de `get_value_from_tabix_file`, qui filtre sur le brin en colonne 6 d'un BED6 et accepte aussi un BED3). Si la position est couverte, on affiche un vrai `0.0`. Sinon, on affiche `'Variant not scored by SpliceAI2'`.
 * **Pour une indel**, le raisonnement est différent. Le fichier publié ne contient que les prédictions non nulles, sur environ 150 millions d'indels observées dans les populations. Une indel absente n'a donc pas forcément un effet nul : elle n'a peut-être jamais été calculée. Afficher `0.0` serait faux, et l'interface dit explicitement `'Indel not present in SpliceAI2 precomputed non-zero dataset'`.
 
@@ -440,11 +453,12 @@ Certains outils expriment leurs distances dans le sens de lecture du transcrit, 
 | Usage relatif `u` | `u^0.33` (code d'entraînement) | `u^(1/3)` |
 |---|---|---|
 | `0.001` (0,1 %) | `0.10` | `0.10` |
-| `0.01` (1 %) | `0.22` | `0.22` |
+| `0.016` (1,6 %) | `0.25` | `0.25` |
+| `0.064` (6,4 %) | `0.40` | `0.40` |
 | `0.125` (12,5 %) | `0.50` | `0.50` |
 | `0.66` (66 %) | `0.87` | `0.87` |
 
-En sens inverse, cela aide à se représenter les seuils : un score de `0.10` correspond à environ 0,1 % de l'usage maximal du gène, `0.25` à environ 1,5 %, et `0.50` à environ 12 %. Le gain est mesurable. Les études d'ablation du preprint (Extended Data Fig. 2, p. 52, modèle humain évalué sur le benchmark GTEx GT/AG, avec `n_cryptic = 4 545` contre `n_null = 573 967`) montrent qu'avec la racine cubique (`Cbrt`), l'auPRC sur les variants **introniques profonds (à `>= 500 bp` des exons)** passe de **`0.56`** sans transformation (`None`) à **`0.64`**, et l'auPRC globale de `0.66` à `0.74`. Le texte principal du preprint (p. 4-5) insiste d'ailleurs sur ce point.
+En sens inverse, cela aide à se représenter les seuils : un score de `0.10` correspond à environ 0,1 % de l'usage maximal du gène, `0.25` à environ 1,6 %, `0.40` à environ 6,4 % et `0.50` à environ 12,5 %. Le gain est mesurable. Les études d'ablation du preprint (Extended Data Fig. 2, p. 52, modèle humain évalué sur le benchmark GTEx GT/AG, avec `n_cryptic = 4 545` contre `n_null = 573 967`) montrent qu'avec la racine cubique (`Cbrt`), l'auPRC sur les variants **introniques profonds (à `>= 500 bp` des exons)** passe de **`0.56`** sans transformation (`None`) à **`0.64`** (`0.68` pour l'ensemble SpliceAI2 contre `0.52` pour SpliceAI v1.3), et l'auPRC globale de `0.66` à `0.74` (`0.77` pour l'ensemble). Le texte principal du preprint (p. 4-5) insiste d'ailleurs sur ce point.
 
 *Pourquoi MobiDetails n'élève pas les scores au cube pour les convertir en pourcentage de lectures.* Il y a deux raisons. La première est que `u` mesure une abondance relative, tous tissus confondus, rapportée au site le plus utilisé du gène. Ce n'est ni un PSI ni un pourcentage de lectures dans un tissu donné. Afficher `0.50` sous la forme « 12,5 % » ferait croire à l'utilisateur qu'il lit un taux de lectures RNA-seq, ce qui serait trompeur. La seconde est que les seuils de SpliceAI2 (`0.10`, `0.25`, `0.50`) et les deltas (`delta = alt - ref`) sont tous définis sur l'échelle en racine cubique. En affichant `from 0.08 to 0.64`, les deux nombres se soustraient directement pour donner le delta, et ils se lisent avec le même code couleur.
 
@@ -453,7 +467,7 @@ En sens inverse, cela aide à se représenter les seuils : un score de `0.10` co
 *Figure 3.2 - Effet de la transformation en racine cubique (`score ≈ u^(1/3)`) sur la lisibilité des sites alternatifs ou cryptiques faibles, et lecture directe `from WT to MT` appliquée aux jonctions réelles de `NM_000245.4(MET):c.3028+1G>A`.*
 
 ```python
-# MobiDetailsApp/md_utilities.py:3536-3617
+# MobiDetailsApp/md_utilities.py:3543-3624
     spec_1d = [
         ('Donor Gain (DG)', 'DG', 'don', 1, 5),
         ('Donor Loss (DL)', 'DL', 'don', -1, 17),
@@ -578,11 +592,12 @@ def get_gene_exons_from_vv_json(gene_symbol, transcript, ncbi_chr, allowed_trans
 #### Les sites d'épissage canoniques en convention STAR, à une base de l'exon
 
 SpliceAI2 a été entraîné sur les tables `SJ.out.tab` de STAR, et il en hérite la convention de coordonnées. Pour STAR, une jonction est décrite par **la première et la dernière base de l'intron**, en coordonnées 1-based fermées. Le site donneur canonique (`c5`) et le site accepteur canonique (`c3`) ne désignent donc pas la dernière ou la première base de l'exon, mais la base juste à côté, côté intron. Concrètement, c'est le `G` du dinucléotide donneur `GT` et le `G` du dinucléotide accepteur `AG`, à une base de la borne exonique `[start, end]`.
+
 * **Sur le brin `+`** : le site donneur canonique est `c5 = ex['end'] + 1` (sauf pour le dernier exon) et le site accepteur canonique `c3 = ex['start'] - 1` (sauf pour l'exon 1).
 * **Sur le brin `-`** : le site donneur canonique est `c5 = ex['start'] - 1` (sauf pour le dernier exon) et le site accepteur canonique `c3 = ex['end'] + 1` (sauf pour l'exon 1).
 
 ```python
-# MobiDetailsApp/md_utilities.py:3793-3815
+# MobiDetailsApp/md_utilities.py:3798-3820
     tx_exons = []
     for idx, ex in enumerate(raw_exons):
         donor_anchor = None
@@ -621,18 +636,18 @@ Deux choix de conception méritent d'être expliqués.
 * **Pourquoi tester `in_bounds` exon par exon, avant de chercher le plus proche.** C'est indispensable dans les introns courts. Prenons un intron de `100 bp` entre l'exon 1 (`1000..1100`) et l'exon 2 (`1201..2500`), et un donneur cryptique à l'intérieur de l'exon 2, en position `1250`. Ce site n'est qu'à `149 bp` du donneur de l'exon 1 (`c5 = 1101`), mais il est au-delà de l'exon 2 (`1250 > 1200`), donc impossible pour l'exon 1. Par rapport au donneur de l'exon 2 (`c5 = 2501`), il est à `-1251 bp`, bien à l'intérieur de cet exon. Si l'on prenait simplement le candidat le plus proche, l'exon 1 l'emporterait à tort. En éliminant d'abord les candidats impossibles, on retrouve le bon exon, et on évite aussi de rattacher un site qui déborderait sur l'exon d'à côté.
 
 * **Un plafond guidé par la biologie du site canonique (`300 bp` par défaut, `1 000 bp` si la borne est abolie, jamais plafonné en raccourcissement).**
-  * **Raccourcissement (`shift < 0`)** : jamais plafonné, car `in_bounds` empêche déjà de sortir de l'exon. Le 4e cas de `test_parse_spliceai2_record_rules_p0_p1_audit` ([Section 6](#6-tests-automatisés-et-vérifications-4343)) le vérifie avec une troncature de `-1251 bp` sur un exon de `1300 bp`.
-  * **Allongement (`shift > 0`)** : **`300 bp` par défaut**. Au-delà de `300 bp`, une jonction vers un site intronique est en général un pseudo-exon ou un site distant plutôt qu'un glissement de borne. Toutefois, quand un variant détruit directement le site canonique d'un exon, l'épissage peut recruter un site cryptique plus loin dans l'intron et allonger l'exon au-delà de `300 bp` (comme sur *MET* `7-116672577-G-A`, situé sur la dernière base de l'Exon 1). `_get_spliceai2_abolished_anchors` (`md_utilities.py:3682-3723`) repère alors les sites d'épissage canoniques `('c5'/'c3', g_coord)` abolis et autorise l'allongement jusqu'à **`1 000 bp`** (cohérent avec la limite haute d'un exon cryptique en règle 1) **uniquement sur la borne de cet exon**, selon deux critères :
-    1. **perte 1D directe** (`DL` sur `c5` ou `AL` sur `c3`) avec `(k == 0 and delta >= 0.05) or delta >= 0.10`, ou
-    2. **repli si la perte 1D est absente du Top-3 (`not in lost_1d`)** : une perte 2D canonique adjacente `JL` (`(k == 0 and delta >= 0.05) or delta >= 0.10`) et un variant situé dans ou à moins de `300 bp` de cet exon (`exon['start'] - 300 <= var_end and var_start <= exon['end'] + 300`), ce qui évite de débloquer l'exon voisin à 20 kb ou sur un variant intronique profond.
-  * `abolished_anchors` est calculé au début de `parse_spliceai2_record` (`3942-3944`) et transmis uniquement au pré-filtrage des échos (`4056-4061`), à la règle 2 (`4086-4091`), à `has_coupled_gain` en règle 3 (`4508-4513`) et à la règle 4 (`4651-4653`), ainsi que dans `find_spliceai2_alt_transcripts` (`5107-5123`). Il reste volontairement absent de la règle 1 et de la détection des pertes canoniques en règle 3, qui exigent `shift == 0`.
+    * **Raccourcissement (`shift < 0`)** : jamais plafonné, car `in_bounds` empêche déjà de sortir de l'exon. Le 4e cas de `test_parse_spliceai2_record_rules_p0_p1_audit` ([Section 6](#6-tests-automatisés-et-vérifications-9797)) le vérifie avec une troncature de `-1251 bp` sur un exon de `1300 bp`.
+    * **Allongement (`shift > 0`)** : **`300 bp` par défaut**. Au-delà de `300 bp`, une jonction vers un site intronique est en général un pseudo-exon ou un site distant plutôt qu'un glissement de borne. Toutefois, quand un variant détruit directement le site canonique d'un exon, l'épissage peut recruter un site cryptique plus loin dans l'intron et allonger l'exon au-delà de `300 bp` (comme sur *MET* `7-116672577-G-A`, situé sur la dernière base de l'Exon 1). `_get_spliceai2_abolished_anchors` (`md_utilities.py:3689-3728`) repère alors les sites d'épissage canoniques `('c5'/'c3', g_coord)` abolis et autorise l'allongement jusqu'à **`1 000 bp`** (cohérent avec la limite haute d'un exon cryptique en règle 1) **uniquement sur la borne de cet exon**, selon deux critères :
+        1. **perte 1D directe** (`DL` sur `c5` ou `AL` sur `c3`) avec `delta >= 0.10`, ou
+        2. **repli si la perte 1D est absente du Top-3 (`not in lost_1d`)** : une perte 2D canonique adjacente `JL` (`delta >= 0.10`) et un variant situé dans ou à moins de `300 bp` de cet exon (`exon['start'] - 300 <= var_end and var_start <= exon['end'] + 300`), ce qui évite de débloquer l'exon voisin à 20 kb ou sur un variant intronique profond.
+    * `abolished_anchors` est calculé au début de `parse_spliceai2_record` et transmis uniquement au pré-filtrage des échos, à la règle 2, à `has_coupled_gain` en règle 3, à la règle 4 ainsi qu'à `find_spliceai2_alt_transcripts`. Il reste volontairement absent de la règle 1 et de la détection des pertes canoniques en règle 3, qui exigent `shift == 0`.
 
 ![Sites d'épissage canoniques STAR c3/c5 sur brins plus et moins et plafond d'extension 300 bp / 1 000 bp](img/spliceai2/plate_star_extension.svg)
 
 *Figure 3.3 - Convention des sites d'épissage canoniques introniques STAR (`c3` et `c5`, décalés d'une base hors de l'exon sur les brins `+` et `-`) et mécanisme du plafond conditionnel d'extension d'exon (`300 bp` par défaut, relevé à `1 000 bp` uniquement sur un site canonique aboli).*
 
 ```python
-# MobiDetailsApp/md_utilities.py:3620-3679
+# MobiDetailsApp/md_utilities.py:3627-3686
 def _find_spliceai2_exon_site(g_pos, tx_exons, strand, tx_start, tx_end, site_type, abolished_anchors=None):
     # map a genomic donor/acceptor coordinate to a RefSeq exon boundary using STAR 1-based closed intron anchors
     # '+' strand: canonical donor c5 = exon_end + 1, acceptor c3 = exon_start - 1
@@ -696,14 +711,12 @@ def _find_spliceai2_exon_site(g_pos, tx_exons, strand, tx_start, tx_end, site_ty
 ```
 
 ```python
-# MobiDetailsApp/md_utilities.py:3682-3723
+# MobiDetailsApp/md_utilities.py:3689-3728
 def _get_spliceai2_abolished_anchors(tx_exons, active_1d, jxn_losses, var_start, var_end):
     # collect canonical exon boundaries ('c5'/'c3', g_coord) abolished by 1D loss or nearby canonical 2D loss
     lost_1d = set()
     for site in active_1d:
-        if site['sign'] < 0 and (
-            (site['k'] == 0 and site['delta'] >= 0.05) or site['delta'] >= 0.10
-        ):
+        if site['sign'] < 0 and site['delta'] >= 0.10:
             lost_1d.add((site['type'], site['gPos']))
 
     abolished = set()
@@ -717,7 +730,7 @@ def _get_spliceai2_abolished_anchors(tx_exons, active_1d, jxn_losses, var_start,
     # Condition 2: canonical 2D loss fallback when neither anchor was captured by 1D Top-3
     canon_loss_pairs = set()
     for jl in jxn_losses:
-        if (jl['k'] == 0 and jl['delta'] >= 0.05) or jl['delta'] >= 0.10:
+        if jl['delta'] >= 0.10:
             canon_loss_pairs.add((jl['dPos'], jl['aPos']))
 
     if canon_loss_pairs:
@@ -745,10 +758,10 @@ def _get_spliceai2_abolished_anchors(tx_exons, active_1d, jxn_losses, var_start,
 
 Au format VCF, une indel commence par une base d'ancrage commune aux deux allèles, et une delins complexe peut aussi partager des bases à la fin. Si l'on croisait directement l'allèle brut avec un segment inclus dans l'ARNm (un pseudo-exon ou une extension d'exon, `[seg_lo, seg_hi]`), cette base d'ancrage, qui n'est pas mutée, serait comptée à tort et pourrait inverser la conclusion sur le cadre de lecture.
 
-La fonction retire donc d'abord le préfixe et le suffixe communs à `ref_seq` et `alt_seq`, puis calcule la correction à apporter à `mrna_bp` ou à `shift_bp`. Par exemple, une extension de `+4 bp` qui contient une délétion de `1 bp` donne un gain net de `+3 bp`, un multiple de 3 (vérifié dans `tests/test_md_utilities.py:1748`). Pour une insertion pure, une fois la base de référence commune retirée, la borne gauche du segment est incluse (`seg_lo <= mut_start <= seg_hi`). Une insertion placée exactement au début d'un pseudo-exon ou d'une extension (`pe_start` ou `ext_start`) est ainsi bien comptée dans le segment, comme le confirme `_vcf_indel_seg_adj(100, 'G', 'GTT', 101, 120) == 2`.
+La fonction retire donc d'abord le préfixe et le suffixe communs à `ref_seq` et `alt_seq`, puis calcule la correction à apporter à `mrna_bp` ou à `shift_bp`. Par exemple, une extension de `+4 bp` qui contient une délétion de `1 bp` donne un gain net de `+3 bp`, un multiple de 3 (vérifié dans `tests/test_md_utilities.py:1750`). Pour une insertion pure, une fois la base de référence commune retirée, la borne gauche du segment est incluse (`seg_lo <= mut_start <= seg_hi`). Une insertion placée exactement au début d'un pseudo-exon ou d'une extension (`pe_start` ou `ext_start`) est ainsi bien comptée dans le segment, comme le confirme `_vcf_indel_seg_adj(100, 'G', 'GTT', 101, 120) == 2`.
 
 ```python
-# MobiDetailsApp/md_utilities.py:3726-3758
+# MobiDetailsApp/md_utilities.py:3731-3763
 def _vcf_indel_seg_adj(pos_int, ref_seq, alt_seq, seg_lo, seg_hi):
     # compute exact mRNA length adjustment (bp) when a VCF indel overlaps an included segment [seg_lo, seg_hi]
     # strips shared VCF prefix/suffix anchor bases first so anchor-adjacent indels do not flip reading-frame parity
@@ -784,52 +797,52 @@ def _vcf_indel_seg_adj(pos_int, ref_seq, alt_seq, seg_lo, seg_hi):
     return 0
 ```
 
-### 3.4 Traduire les prédictions en conséquences d'épissage (`parse_spliceai2_record`, `md_utilities.py:3761-4981`)
+### 3.4 Traduire les prédictions en conséquences d'épissage (`parse_spliceai2_record`, `md_utilities.py:3766-5118`)
 
-Le TSV ne décrit pas des transcrits complets. Il donne des sites d'épissage isolés (1D) et des paires donneur-accepteur isolées (2D). Le rôle de `parse_spliceai2_record` est de reconstruire, à partir de ces paires et des exons RefSeq du transcrit affiché, des événements biologiques directement lisibles : un saut d'exon, un exon allongé ou raccourci, l'inclusion d'un pseudo-exon, ou la perte d'une jonction canonique.
+Le TSV ne décrit pas des transcrits complets. Il donne des sites d'épissage isolés (1D) et des paires donneur-accepteur isolées (2D). Le rôle de `parse_spliceai2_record` est de reconstruire, à partir de ces paires et des exons RefSeq du transcrit affiché, des événements biologiques directement lisibles : un saut d'exon, un exon allongé ou raccourci, l'inclusion d'un pseudo-exon, la perte d'une jonction canonique ou un site 1D isolé dans un intron géant.
 
-> **Point de discussion et de validation avant mise en production :** les règles ci-dessous (seuils de couplage, filtre des échos hors RefSeq, plafond d'allongement `300 bp` / `1 000 bp`) reposent sur la biologie connue de l'épissage et sur des tests unitaires issus du TSV réel GRCh38, mais elles restent **à discuter ensemble et à confronter à des cas réels validés en RNA-seq** (par exemple sur des données RNA-seq de patients comme celles de Nantes ou du laboratoire). Cette confrontation permettra de vérifier si les conséquences reconstituées à partir du TSV correspondent bien aux transcrits réellement observés, et d'ajuster si besoin tel ou tel seuil ou cas limite.
+> **Point de discussion et de validation avant mise en production :** les règles ci-dessous (admission uniforme à `>= 0.10`, qualification `Cryptic` + usage basal sauvage à `ref >= 0.40`, liaison 1D causale sur saut d'exon, filtre des échos hors RefSeq, plafond d'allongement `300 bp` / `1 000 bp`, règle 4 sur `top_1d` non couvert) ont été calibrées sur l'échelle en racine cubique `u^0.33` du preprint et confrontées empiriquement aux **17 variants GEL validés par RNA-seq sanguin** du preprint (`17/17` concordants, voir [Section 3.7](#37-validation-empirique-sur-les-17-variants-gel-rna-seq-du-preprint-1717-concordants)). Elles restent bien sûr ouvertes à discussion pour confrontation sur des données RNA-seq locales (CHU de Montpellier / réseau Mobidic).
 
-La fonction procède dans cet ordre : quelques contrôles préalables, un premier passage qui repère les extrémités déjà expliquées, puis quatre règles appliquées l'une après l'autre. Le schéma ci-dessous résume l'ordre exact d'exécution, depuis le contrôle hors transcrit et le repérage des sites d'épissage canoniques abolis jusqu'aux quatre règles successives et à la construction des données transmises au SVG.
+La fonction procède dans cet ordre : contrôles préalables, règle 1 (pseudo-exons), pré-passe et filtre anti-écho, règle 2 (autres `JG >= 0.10`), règle 3 (pertes `JL >= 0.10`), calcul de `altScale`, règle 4 (site 1D dominant non couvert `>= 0.10`), puis assemblage de `plotData`. Le schéma ci-dessous résume cet enchaînement exact.
 
 ```mermaid
 flowchart TD
     subgraph PREP["0. Décodage, contrôle hors transcrit et sites d'épissage canoniques abolis"]
         DEC["Décodage 84 colonnes : _decode_spliceai2_blocks() (active_1d, jxn_gains, jxn_losses, top_1d) + exons RefSeq (c3, c5)"]
         OOB_Q{"Contrôle 0 : var_outside_tx ?"}
-        OOB_OUT["Résultat unique id = 'oob' (Outside transcript bounds) - les règles 1-4 ne sont pas appliquées"]
+        OOB_OUT["Résultat unique id = 'oob' (Outside transcript bounds) avec jLines/sLines - les règles 1-4 ne sont pas appliquées"]
         ABOL["_get_spliceai2_abolished_anchors() : perte 1D sur c5/c3 ou perte 2D canonique si variant <= 300 bp -> plafond 300 bp ou 1 000 bp"]
     end
 
     subgraph R1["Règle 1 : Pseudo-exon (couplage de 2 JG)"]
         R1_STEP["Coupler 2 JG entre exons voisins i et i+1 : 15..1000 bp, flancs >= 20 bp, dans l'intron, min >= 0.05, max >= 0.10, hors intra-insertion"]
-        R1_RES["Produit 'Cryptic exon' (PE) ; alimente used_gain_idx, pe_donors et pe_acceptors"]
+        R1_RES["Produit 'Cryptic exon' (PE) avec jLines 2 lignes (ExM->PE / PE->ExN, strongest-first) et sLines ; alimente used_gain_idx, covered_1d_sites et pe_*"]
     end
 
     subgraph ECHO["Pré-passe et filtre des échos (4 conditions simultanées)"]
-        PRE["Pré-passe indépendante de l'ordre : collecte covered_nm_donors et covered_nm_acceptors (Règle 1 + JG ayant 2 extrémités sur le NM_ affiché)"]
+        PRE["Pré-passe indépendante de l'ordre : collecte covered_nm_donors et covered_nm_acceptors (Règle 1 + JG >= 0.10 ayant 2 extrémités sur le NM_ affiché)"]
         LOCK_DEF["Évaluation des 4 conditions sur chaque JG restant : (1) 1 bout inconnu u_pos hors pe_* ; (2) bout connu dans covered_nm_* ; (3) aucun gain 1D >= 0.05 en u_pos ; (4) preuve WT (JL ref >= 0.05 ou perte 1D ref >= 0.20)"]
         LOCK{"4 conditions réunies ?"}
         DROP_ECHO["Écho hors RefSeq écarté de outcomes/SVG (conservé dans full6) - protège vrai gain 1D >= 0.05 et intron géant > 32.7 kb"]
     end
 
-    subgraph R2["Règle 2 : Classement des JG restants (rang 1 >= 0.05, rangs 2-3 >= 0.10) - premier cas vérifié"]
-        R2_HUB["Classement prioritaire de chaque JG conservé (+ match_1d_site >= 0.05 par extrémité)"]
-        R2_C["2c - Cas structuraux : Out-of-bounds / Boundary-crossing -> Intra-insertion -> De novo intron -> Canonical reinforcement (+ hidden_loss >= 0.10) -> Exitron (Internal exon deletion)"]
-        R2_A["2a - Saut d'exon (acceptor_idx > donor_idx + 1) : Exon(s) skipping + bilan net_bp (del_bp + shifts + _vcf_indel_seg_adj)"]
-        R2_B["2b - Décalage de borne : Cryptic (ref < 0.10) vs Alternative (ref >= 0.10), exts/truncs, compensation 0 bp, Dual cryptic 5'ss/3'ss, phase (+ '; check PTC' si gain multiple de 3)"]
+    subgraph R2["Règle 2 : Classement des JG restants (seuil uniforme >= 0.10) - premier cas vérifié"]
+        R2_HUB["Classement prioritaire de chaque JG >= 0.10 (+ match_1d_site >= 0.05 par extrémité -> sLines <= 2 lignes)"]
+        R2_C["2c - Cas structuraux : Out-of-bounds / Boundary-crossing -> Intra-insertion ('at/within inserted sequence') -> De novo intron -> Canonical reinforcement (+ hidden_loss >= 0.10) -> Exitron"]
+        R2_A["2a - Saut d'exon (acceptor_idx > donor_idx + 1) : Exon(s) skipping + liaison DL/AL causaux (skip_targets / loss_site_oids) + ', basal WT skipping' si ref >= 0.40"]
+        R2_B["2b - Décalage de borne : toujours Cryptic (+ ', basal WT usage' si ref >= 0.40), exts/truncs, compensation 0 bp, Dual cryptic, phase (+ '; check PTC')"]
         R2_D["2d - 1 ou 0 site canonique annoté : Novel 3'ss/5'ss from/to Cryptic exon (bord pe_*), Novel 3'ss/5'ss from/to Exon X, ou Junction gain (dDist->aDist)"]
     end
 
-    subgraph R3["Règle 3 : Jonctions perdues JL (3 paliers, jamais sous 0.05)"]
-        R3_TIERS["Paliers JL : canonique voisine (k=0 >= 0.05 ou >= 0.10) ; annotée non voisine (k=0 >= 0.05 ou >= 0.25) ; non annotée hors is_echo_loss (k=0 >= 0.05 ou >= 0.25)"]
-        R3_DIAG["Perte canonique : diagnostic has_coupled_gain (JG >= 0.10 ciblé) dans in_sai2_win (+/-32 768 bp) ; arcs #64748b ou lostGhost (#94a3b8 si alt < 0.02)"]
+    subgraph R3["Règle 3 : Jonctions perdues JL (seuil uniforme >= 0.10)"]
+        R3_TIERS["Paliers JL : canonique voisine >= 0.10 ; annotée non voisine ou non annotée hors is_echo_loss (k=0 >= 0.10 ou >= 0.25)"]
+        R3_DIAG["Perte canonique : diagnostic has_coupled_gain (Top-3 JG >= 0.10 ciblé) dans in_sai2_win (+/-32 768 bp) ; arcs #64748b ou lostGhost (#94a3b8 si alt < 0.02)"]
     end
 
-    subgraph R4_FIN["Règle 4 (repli 1D) et finalisation SVG"]
-        R4_Q{"outcomes vide et top_1d >= 0.05 ?"}
-        R4_OUT["Règle 4 : 1D Donor/Acceptor gain/loss + liaison rule4_1d_bind"]
-        FIN["Finalisation plotData : altScale (0.25..1.0 sur exons sautés ou 2 flancs perdus), déduplication exts/truncs ('o1,o2'), local_exons continu, coreRegion et autoRegion"]
+    subgraph R4_FIN["Règle 4 (repli 1D non couvert) et finalisation SVG"]
+        R4_Q{"top_1d >= 0.10 et (outcomes vide ou hors covered_1d_sites) ?"}
+        R4_OUT["Règle 4 : 1D Donor/Acceptor gain/loss + diagnostic partenaire > 32.7 kb (ex. LRBA), tri selon max_2d_delta et liaison sign-isolated rule4_1d_bind"]
+        FIN["Finalisation plotData : altScale = (max(alt, maxGain)/ref)^3 si ref >= 0.30 (0.25..1.0), exts/truncs fusionnés ('o1,o2'), local_exons continu, coreRegion et autoRegion"]
     end
 
     DEC --> OOB_Q
@@ -871,49 +884,25 @@ flowchart TD
     class FIN ok
 ```
 
-#### Avant les règles : contrôles préalables et outils communs (`md_utilities.py:3764-3940`)
+#### Avant les règles : contrôles préalables, harmonisation `jLines`/`sLines` et outils communs (`md_utilities.py:3766-3965`)
 
 **Ligne incomplète ou JSON absent.** Une ligne de moins de 84 colonnes est rejetée (`None`). Si le fichier `{GENE}.json` est introuvable (`vv_tx_info is None`), le parseur ne plante pas : il se contente des coordonnées génomiques brutes et de la vue 1D.
 
-**Cas 1 : le variant tombe hors du transcrit affiché.** SpliceAI2 prédit sur tout le locus du gène, sans savoir quelle isoforme RefSeq l'utilisateur a choisie dans MobiDetails. Il arrive donc qu'un variant ait un score non nul tout en étant entièrement en dehors de `[tx_start, tx_end]` pour le transcrit affiché (`var_outside_tx`). Projeter ses jonctions sur ce transcrit inventerait de faux sauts d'exons. Dans ce cas (`is_oob_guard`), le parseur produit un seul résultat, d'identifiant `oob`, qui résume le signal du brin, et laisse l'alerte sur les autres `NM_` indiquer le transcrit pertinent.
+**Cas 1 : le variant tombe hors du transcrit affiché (Guard 0).** SpliceAI2 prédit sur tout le locus du gène, sans savoir quelle isoforme RefSeq l'utilisateur a choisie dans MobiDetails. Il arrive donc qu'un variant ait un score non nul tout en étant entièrement en dehors de `[tx_start, tx_end]` pour le transcrit affiché (`var_outside_tx`). Projeter ses jonctions sur ce transcrit inventerait de faux sauts d'exons. Dans ce cas (`is_oob_guard`), le parseur produit un seul résultat, d'identifiant `oob`, renseigné avec les listes structurées `jLines` et `sLines` (et `_sai2_bp_offset`), et laisse l'alerte sur les autres `NM_` indiquer le transcrit pertinent.
 
-**Cas 2 : un gain prédit à l'intérieur d'une insertion.** Dans `SpliceAI2/model.py`, les bases insérées n'ont pas de coordonnée de référence propre. Elles sont toutes ramenées sur la base d'ancrage, avec `dist == len(ref) - 1` et `ref == 0.0`. Comme le TSV ne fournit pas la séquence ALT base par base, on ne peut savoir ni quelle base insérée porte le site, ni de combien le cadre est décalé. Ces gains sont donc annoncés comme tels : `Intra-insertion junction gain:`, avec la mention `exact position and frame indeterminable from TSV` (fonction `is_intra_insertion`).
+**Cas 2 : un gain prédit au niveau ou à l'intérieur d'une insertion.** Dans `SpliceAI2/model.py`, les bases insérées n'ont pas de coordonnée de référence propre. Elles sont toutes ramenées sur la base d'ancrage, avec `dist == len(ref) - 1` et `ref == 0.0`. Comme le TSV ne fournit pas la séquence ALT base par base, on ne peut savoir ni quelle base insérée porte le site, ni de combien le cadre est décalé. Ces gains sont donc annoncés comme `Intra-insertion junction gain:`, avec la mention précise `at/within inserted sequence (exact bp and frame unresolved in TSV)` (et `(at/within insertion; exact bp unresolved in TSV)` en règle 4).
 
-```python
-# MobiDetailsApp/md_utilities.py:3816, 3825-3827, 3917-3940
-    var_outside_tx = bool(exon_count > 0 and (var_end < tx_start or var_start > tx_end))
-...
-    def is_intra_insertion(dist_val, ref_score):
-        # in SpliceAI2/model.py, bases inside an insertion collapse to dist == len(ref)-1 and have ref == 0.0
-        return indel_delta > 0 and dist_val == (len(ref_seq) - 1) and ref_score == 0.0
-...
-    # Guard 0: variant lies completely outside the displayed RefSeq transcript span
-    is_oob_guard = bool(var_outside_tx and (summary > 0.0 or jxn_gains or jxn_losses))
-    if is_oob_guard:
-        max_jxn = 0.0
-        for jxn in jxn_gains + jxn_losses:
-            if jxn['delta'] > max_jxn:
-                max_jxn = jxn['delta']
-        ...
-        outcomes.append({
-            'id': 'oob',
-            'feat': 'Outside {0} bounds:'.format(transcript_id or 'transcript'),
-            'jDelta': '{0:.2f}'.format(max_jxn) if max_jxn > 0.0 else '-',
-            'jColor': get_splice_predictor_color('spliceai2', max_jxn) if max_jxn > 0.0 else None,
-            'jSub': '(strand-level)' if max_jxn > 0.0 else '',
-            'sDelta': site_delta, 'sColor': site_color, 'sSub': site_sub,
-            'desc': 'Variant {0}:{1} lies outside transcribed span ({0}:{2}-{3})'.format(
-                chrom, pos_int, tx_start, tx_end
-            )
-        })
-```
+**Associer et empiler les sites 1D (`match_1d_site` et `_sai2_bp_offset`, `md_utilities.py:3520-3524, 3850-3887`).** Pour qu'un site 1D soit rattaché à une jonction, il faut qu'il tombe exactement sur l'une de ses extrémités (`0 bp` d'écart), qu'il soit du bon type (donneur ou accepteur), qu'il ait le même signe, et que son delta atteigne au moins `0.05` (ce seuil de couplage reste volontairement à `0.05` pour ne pas perdre les effets secondaires réels tout en filtrant les micro-fluctuations à `-0.02`). La fonction retient le meilleur site **pour chaque extrémité** (`best_by_target`), trie les sites retenus du plus fort au plus faible (`(-delta, k, abs(dist), short, dist)`), plafonne l'affichage à **2 lignes au plus** (`[:2]`, ce qui évite d'allonger démesurément une ligne lors d'un saut de 3 ou 4 exons), et formate chaque distance relative via `_sai2_bp_offset(val)` (`0 bp`, `+N bp`, `-N bp`, sans modifier `_sai2_signed_int` utilisé dans `top1DTag` et `full6`). Elle renvoie désormais un quadruplet `(best_site['sTxt'], site_color, site_sub, site_lines)` où chaque entrée de `sLines` possède sa propre couleur `get_splice_predictor_color('spliceai2', site['delta'])` et son libellé harmonisé `(TYPE, ±N bp)`, par exemple `+0.27 (DG, -4 bp)` sur la première ligne et `+0.10 (AG, -101 bp)` sur la seconde (ou `-0.90 (DL, 0 bp)` et `-0.12 (AL, -142 bp)` sur le saut d'exon 14 de *MET*). Les champs scalaires (`sDelta`, `sColor`, `sSub`) sont conservés en parallèle pour la rétrocompatibilité et le bandeau de lecture.
 
-**Associer une jonction 2D à ses sites 1D (`match_1d_site`).** Pour qu'un site 1D soit rattaché à une jonction, il faut qu'il tombe exactement sur l'une de ses extrémités (`0 bp` d'écart), qu'il soit du bon type (donneur ou accepteur), qu'il ait le même signe, et que son delta atteigne au moins `0.05`. Ce dernier seuil écarte les petites fluctuations, comme un `-0.02` sur un exon voisin. Le point important est que la fonction retient le meilleur site **pour chaque extrémité** de la jonction (`best_by_target`, départagé par `(-delta, k, abs(dist))`). Quand un même événement crée à la fois un donneur et un accepteur, ce qui est le cas d'un pseudo-exon ou d'une jonction à deux sites cryptiques comme `MET:c.-15+3300A>G`, les deux sites sont affichés ensemble (`sDelta = '+0.26'`, `sSub = '(DG, -4; AG +0.18, -101)'`). Sans cela, le second signal disparaîtrait sans prévenir.
-
-**Fusionner les boîtes d'extension ou de troncature en double (`add_exon_ext`, `add_exon_trunc`).** Il arrive que deux conséquences partagent exactement la même zone d'exon allongée ou raccourcie : par exemple une jonction `o1` *Cryptic 3'ss* et une jonction `o2` *Dual cryptic 5'ss/3'ss*, ou un saut d'exon, qui utilisent le même site à `+15 bp`. Plutôt que de dessiner deux boîtes superposées, on n'en garde qu'une. Elle prend le score le plus élevé et ses identifiants sont réunis dans `oid`, séparés par une virgule (`'o1,o2'`). La liste interne `oids` n'est pas envoyée au navigateur, et côté JavaScript `resolve_corner_anchor` découpe `oid` avec `split(',')` pour raccorder chacun des arcs sur le coin de cette boîte unique. La série de non-régression décrite en [Section 6](#6-tests-automatisés-et-vérifications-4343) couvre précisément ce cas.
+**Fusionner les boîtes d'extension ou de troncature en double (`add_exon_ext`, `add_exon_trunc`, `md_utilities.py:3889-3917`).** Quand deux conséquences partagent exactement la même zone d'exon allongée ou raccourcie, on n'en garde qu'une. Elle prend le score le plus élevé et ses identifiants internes sont réunis dans `oid` séparés par une virgule (`'o1,o2'`). La liste interne `oids` n'est pas envoyée au navigateur, et côté JavaScript `resolve_corner_anchor` découpe `oid` avec `split(',')`.
 
 ```python
-# MobiDetailsApp/md_utilities.py:3845-3905 (match_1d_site et fusion des boîtes exts/truncs en double)
+# MobiDetailsApp/md_utilities.py:3520-3524 et 3850-3887 (_sai2_bp_offset et match_1d_site harmonisé)
+def _sai2_bp_offset(val):
+    if val > 0:
+        return '+{0} bp'.format(val)
+    return '{0} bp'.format(val)
+...
     def match_1d_site(typed_targets, expected_sign):
         # match exact (0 bp), typed (don/acc), same-polarity 1D sites >= 0.05 per distinct target endpoint
         best_by_target = {}
@@ -929,307 +918,186 @@ flowchart TD
                     ):
                         best_by_target[t_key] = site
         if not best_by_target:
-            return '-', None, ''
+            return '-', None, '', []
         matched = sorted(
             best_by_target.values(),
-            key=lambda s: (-s['delta'], s['k'], abs(s['dist']))
-        )
+            key=lambda s: (-s['delta'], s['k'], abs(s['dist']), s['short'], s['dist'])
+        )[:2]
+        site_lines = []
+        for site in matched:
+            site_lines.append({
+                'delta': site['sTxt'],
+                'color': get_splice_predictor_color('spliceai2', site['delta']),
+                'sub': '({0}, {1})'.format(site['short'], _sai2_bp_offset(site['dist']))
+            })
         best_site = matched[0]
-        site_color = get_splice_predictor_color('spliceai2', best_site['delta'])
+        site_color = site_lines[0]['color']
         if len(matched) == 1:
-            site_sub = '({0}, {1})'.format(best_site['short'], _sai2_signed_int(best_site['dist']))
+            site_sub = site_lines[0]['sub']
         else:
             sec = matched[1]
             site_sub = '({0}, {1}; {2} {3}, {4})'.format(
-                best_site['short'], _sai2_signed_int(best_site['dist']),
-                sec['short'], sec['sTxt'], _sai2_signed_int(sec['dist'])
+                best_site['short'], _sai2_bp_offset(best_site['dist']),
+                sec['short'], sec['sTxt'], _sai2_bp_offset(sec['dist'])
             )
-        return best_site['sTxt'], site_color, site_sub
-
-    def add_exon_ext(exon, ext_start, ext_end, outcome_id, bp_val, score_val):
-        if bp_val <= 0 or ext_end < ext_start:
-            return
-        for existing in exon['exts']:
-            if existing['start'] == ext_start and existing['end'] == ext_end:
-                existing['score'] = max(existing['score'], score_val)
-                if outcome_id not in existing['oids']:
-                    existing['oids'].append(outcome_id)
-                    existing['oid'] = ','.join(existing['oids'])
-                return
-        exon['exts'].append({
-            'start': ext_start, 'end': ext_end,
-            'oid': outcome_id, 'oids': [outcome_id],
-            'bp': bp_val, 'score': score_val
-        })
-
-    def add_exon_trunc(exon, trunc_start, trunc_end, outcome_id, bp_val):
-        if trunc_end < trunc_start:
-            return
-        for existing in exon['truncs']:
-            if existing['start'] == trunc_start and existing['end'] == trunc_end:
-                if outcome_id not in existing['oids']:
-                    existing['oids'].append(outcome_id)
-                    existing['oid'] = ','.join(existing['oids'])
-                return
-        exon['truncs'].append({
-            'start': trunc_start, 'end': trunc_end,
-            'oid': outcome_id, 'oids': [outcome_id], 'bp': bp_val
-        })
+        return best_site['sTxt'], site_color, site_sub, site_lines
 ```
 
-#### Règle 1 : reconstituer un pseudo-exon à partir de deux jonctions gagnées (`md_utilities.py:3947-4025`)
+#### Règle 1 : reconstituer un pseudo-exon et empiler ses deux jonctions (`md_utilities.py:3972-4068`)
 
-**Pourquoi apparier deux `JG`.** Biologiquement, l'inclusion d'un pseudo-exon dans un intron se traduit par **deux nouvelles jonctions** entre deux exons voisins `i` et `i+1` : l'une va du donneur de l'exon `i` vers un accepteur dans l'intron, l'autre va d'un donneur dans l'intron vers l'accepteur de l'exon `i+1`. Le TSV donne ces deux jonctions séparément. En les réunissant, on reconstitue l'événement complet (`Cryptic exon (Exon i-Exon i+1):`), on calcule la longueur exacte ajoutée à l'ARNm (`mrna_bp = ref_span + _vcf_indel_seg_adj(...)`), on en déduit l'effet sur le cadre (`get_phase_tag`) et on peut dessiner la boîte `PE` correspondante dans le Sashimi.
+**Pourquoi apparier deux `JG`.** L'inclusion d'un pseudo-exon dans un intron se traduit par **deux nouvelles jonctions** entre deux exons voisins `i` et `i+1` : la jonction amont (`Ex{i}->PE`, du donneur de l'exon `i` vers l'accepteur intronique) et la jonction aval (`PE->Ex{i+1}`, du donneur intronique vers l'accepteur de l'exon `i+1`). En les réunissant, on reconstitue `Cryptic exon (Exon i-Exon i+1):`, on calcule la longueur exacte ajoutée à l'ARNm (`mrna_bp = ref_span + _vcf_indel_seg_adj(...)`), on en déduit l'effet sur le cadre (`get_phase_tag`) et on dessine la boîte `PE` dans le Sashimi.
 
-**Pourquoi une longueur comprise entre `15` et `1000 bp`.** En dessous de `15 bp`, il s'agit presque toujours de deux sites cryptiques voisins ou chevauchants qui se font concurrence, pas d'un exon physique. Les vrais micro-exons, rares, commencent autour de cette taille et restent acceptés. Au-dessus de `1000 bp`, on sort de la taille habituelle d'un exon chez les vertébrés, y compris pour les grands exons cryptiques issus d'éléments *Alu* ou *LINE*. Cette limite évite de fusionner deux sites indépendants séparés par des dizaines de kilobases dans un grand intron.
+**Critères biologiques et seuil asymétrique maintenu.** La longueur de référence reste bornée à `15..1 000 bp`, chaque intron flanquant doit mesurer au moins `20 bp` (`flank_ok`), et le seuil de couplage reste volontairement asymétrique : **`min(delta) >= 0.05` et `max(delta) >= 0.10`**. Un variant intronique profond active en effet souvent fortement une extrémité du pseudo-exon (`>= 0.10`) pendant que l'autre extrémité, déjà présente à bas bruit, ne progresse que de `0.05` à `0.09` (par exemple `Ex1->PE +0.10` sur `MET:c.-15+3300A>G`).
 
-**Pourquoi exiger au moins `20 bp` d'intron de chaque côté (`flank_ok`).** Le spliceosome a besoin d'une vingtaine de nucléotides de part et d'autre pour placer le site donneur, le point de branchement et la séquence riche en pyrimidines de l'accepteur. Le test `pe_start > intr_lo and pe_end < intr_hi` vérifie en plus que le pseudo-exon est bien contenu dans l'intron.
+**Cellule `2D Junction Δ` harmonisée sur 2 lignes (`jLines`, commit `cb6f209`).** Au lieu de condenser les deux jonctions sur une ligne unique `(+0.09 / +0.22)` sans valeurs WT/MT, la règle 1 construit `pe_j_lines` avec les numéros d'exons réels du gène (`Ex{donor_num}->PE` et `PE->Ex{acceptor_num}`), triés **du delta le plus fort au plus faible** (`(-item[1]['delta'], item[1]['k'], item[0])`). Chaque ligne dispose de sa propre couleur et affiche son passage complet `(from WT to MT, ExM->PE)` :
 
-**Pourquoi `min(delta) >= 0.05` et `max(delta) >= 0.10`.** Un variant intronique profond crée ou renforce souvent nettement une seule des deux extrémités du pseudo-exon (`delta >= 0.10`). L'autre extrémité, qui existait déjà, ne bouge que modérément (de `0.05` à `0.09`). Ce seuil asymétrique retient ces inclusions réelles sans ramasser le bruit de fond sous `0.05`.
+* ligne 1 (plus fort delta, qui pilote aussi la coloration de la cellule lors de l'export PDF `convert_dt`) : `+0.22 (from 0.00 to 0.22, PE->Ex2)` (orange) ;
+* ligne 2 : `+0.10 (from 0.09 to 0.19, Ex1->PE)` (vert).
+
+Aucun identifiant interne (`o1`, `o2`) n'apparaît dans le texte. Les quatre sites couplés (`j_up['dPos']`, `j_up['aPos']`, `j_dn['dPos']`, `j_dn['aPos']`) sont enregistrés dans `covered_1d_sites` afin que la règle 4 ne duplique pas un site déjà expliqué par le pseudo-exon.
 
 ```python
-# MobiDetailsApp/md_utilities.py:3953-3990
-        for idx_up in range(len(jxn_gains)):
-            for idx_dn in range(len(jxn_gains)):
-                if idx_up == idx_dn or idx_up in used_gain_idx or idx_dn in used_gain_idx:
-                    continue
-                j_up = jxn_gains[idx_up]
-                j_dn = jxn_gains[idx_dn]
-                if min(j_up['delta'], j_dn['delta']) < 0.05 or max(j_up['delta'], j_dn['delta']) < 0.10:
-                    continue
-                if is_intra_insertion(j_up['aDist'], j_up['ref']) or is_intra_insertion(j_dn['dDist'], j_dn['ref']):
-                    continue
-                donor_idx, donor_shift = _find_spliceai2_exon_site(
-                    j_up['dPos'], tx_exons, strand, tx_start, tx_end, 'don'
-                )
-                acceptor_idx, acceptor_shift = _find_spliceai2_exon_site(
-                    j_dn['aPos'], tx_exons, strand, tx_start, tx_end, 'acc'
-                )
-                if donor_idx != -1 and donor_shift == 0 and acceptor_idx == donor_idx + 1 and acceptor_shift == 0:
-                    if strand == '+':
-                        pe_start = j_up['aPos'] + 1
-                        pe_end = j_dn['dPos'] - 1
-                    else:
-                        pe_start = j_dn['dPos'] + 1
-                        pe_end = j_up['aPos'] - 1
-                    ref_span = pe_end - pe_start + 1
-                    intr_lo = min(tx_exons[donor_idx]['end'], tx_exons[acceptor_idx]['end'])
-                    intr_hi = max(tx_exons[donor_idx]['start'], tx_exons[acceptor_idx]['start'])
-                    flank_ok = abs(j_up['aPos'] - j_up['dPos']) >= 20 and abs(j_dn['aPos'] - j_dn['dPos']) >= 20
-                    if 15 <= ref_span <= 1000 and flank_ok and pe_start > intr_lo and pe_end < intr_hi:
-                        mrna_bp = ref_span + _vcf_indel_seg_adj(pos_int, ref_seq, alt_seq, pe_start, pe_end)
-                        used_gain_idx.add(idx_up)
-                        used_gain_idx.add(idx_dn)
-                        out_counter += 1
-                        outcome_id = 'o{0}'.format(out_counter)
+# MobiDetailsApp/md_utilities.py:4010-4056 (Règle 1 : jLines 2 lignes généralisées + sLines + covered_1d_sites)
                         arc_color = '#c53030' if out_counter == 1 else '#0f766e'
-                        max_delta = max(j_up['delta'], j_dn['delta'])
-                        site_delta, site_color, site_sub = match_1d_site(
+                        donor_num = tx_exons[donor_idx]['num']
+                        acceptor_num = tx_exons[acceptor_idx]['num']
+                        pe_legs = [
+                            (0, j_up, 'Ex{0}->PE'.format(donor_num)),
+                            (1, j_dn, 'PE->Ex{0}'.format(acceptor_num))
+                        ]
+                        pe_legs.sort(key=lambda item: (-item[1]['delta'], item[1]['k'], item[0]))
+                        pe_j_lines = []
+                        for _, leg_jx, leg_lbl in pe_legs:
+                            pe_j_lines.append({
+                                'delta': leg_jx['sTxt'],
+                                'color': get_splice_predictor_color('spliceai2', leg_jx['delta']),
+                                'sub': '(from {0:.2f} to {1:.2f}, {2})'.format(
+                                    leg_jx['ref'], leg_jx['alt'], leg_lbl
+                                )
+                            })
+                        pe_j_sub = '({0} {1} from {2:.2f} to {3:.2f}; {4} {5} from {6:.2f} to {7:.2f})'.format(
+                            pe_legs[0][2], pe_legs[0][1]['sTxt'], pe_legs[0][1]['ref'], pe_legs[0][1]['alt'],
+                            pe_legs[1][2], pe_legs[1][1]['sTxt'], pe_legs[1][1]['ref'], pe_legs[1][1]['alt']
+                        )
+                        site_delta, site_color, site_sub, site_lines = match_1d_site(
                             [(j_up['aPos'], 'acc'), (j_dn['dPos'], 'don')], 1
                         )
+                        covered_1d_sites.add(('don', j_up['dPos'], 1))
+                        covered_1d_sites.add(('acc', j_up['aPos'], 1))
+                        covered_1d_sites.add(('don', j_dn['dPos'], 1))
+                        covered_1d_sites.add(('acc', j_dn['aPos'], 1))
+                        outcomes.append({
+                            'id': outcome_id,
+                            'feat': 'Cryptic exon (Exon {0}-Exon {1}):'.format(
+                                tx_exons[donor_idx]['num'], tx_exons[acceptor_idx]['num']
+                            ),
+                            'optLabel': 'Pseudo-exon Exon {0}\u2013{1} (+{2} bp, {3})'.format(
+                                tx_exons[donor_idx]['num'], tx_exons[acceptor_idx]['num'],
+                                mrna_bp, get_short_phase(mrna_bp)
+                            ),
+                            'jDelta': pe_j_lines[0]['delta'],
+                            'jColor': pe_j_lines[0]['color'],
+                            'jSub': pe_j_sub,
+                            'jLines': pe_j_lines,
+                            'sDelta': site_delta, 'sColor': site_color, 'sSub': site_sub, 'sLines': site_lines,
+                            'desc': '{0}:{1}-{2}, +{3} bp intronic inclusion'.format(
+                                chrom, pe_start, pe_end, mrna_bp
+                            ),
+                            'phase': get_phase_tag(mrna_bp, True)
+                        })
 ```
 
 ![Capture produit MobiDetails pour le pseudo-exon MET:c.-15+3300A>G](img/spliceai2/ui_met_pseudoexon_rule1.png)
 
-*Figure 3.4a - Scénario réel de la règle 1 sur `NM_000245.4(MET):c.-15+3300A>G` : `#spliceai2_outcomes_table` et `#sai2_visual_block` reconstituent le pseudo-exon `+96 bp` (`PE`, `in-frame; check PTC`) avec double site 1D associé (`DG, -4; AG +0.10, -101`), la branche de la règle 2d `Novel 3'ss from Cryptic exon (-4->+19872)` et un cadrage initial `coreRegion` qui englobe `Exon 1` malgré le `+0.09` amont.*
+*Figure 3.4a - Scénario réel de la règle 1 sur `NM_000245.4(MET):c.-15+3300A>G` : `#spliceai2_outcomes_table` affiche désormais sur deux lignes colorées indépendantes les deux jonctions du pseudo-exon (`+0.22 (from 0.00 to 0.22, PE->Ex2)` puis `+0.10 (from 0.09 to 0.19, Ex1->PE)`) ainsi que les deux sites 1D couplés (`+0.27 (DG, -4 bp)` puis `+0.10 (AG, -101 bp)`), tandis que `#sai2_visual_block` porte l'intitulé `Predicted junction usage (0-1)` et cadre `Exon 1`, le pseudo-exon `+96 bp` et `Exon 2`.*
 
-#### Un cas réel qui a guidé le filtre des échos : `NM_000245.4(MET):c.-14-17T>A` (`md_utilities.py:4027-4132`)
+#### Un cas réel qui a guidé le filtre des échos : `NM_000245.4(MET):c.-14-17T>A` (`md_utilities.py:4070-4176`)
 
-**Ce que fait le variant.** Il s'agit de `chr7:116699054 T>A`, sur le brin `+`, situé `17 bp` avant l'exon 2 de `NM_000245.4` (`116699071..116700284`, accepteur canonique `c3 = 116699070`, soit `+16` par rapport au variant). Il crée un accepteur cryptique fort juste à côté, en `+1` (`chr7:116699055`, `AG +0.59`), ce qui allonge l'exon 2 de `15 bp`, et il affaiblit l'accepteur canonique (`AL -0.62` en `+16`). Les trois jonctions gagnées du TSV valent `JG +0.54 / +0.42 / +0.22`, et les deux jonctions perdues `JL -0.71 / -0.35`. La jonction `+0.54` est la jonction principale attendue, du donneur de l'exon 1 vers le nouvel accepteur. La jonction `+0.22` correspond au saut de l'exon 2, et la perte `-0.71` à la jonction canonique exon 1 -> exon 2.
+**Ce que fait le variant.** Il s'agit de `chr7:116699054 T>A`, sur le brin `+`, situé `17 bp` avant l'exon 2 de `NM_000245.4` (`116699071..116700284`, accepteur canonique `c3 = 116699070`, soit `+16` par rapport au variant). Il crée un accepteur cryptique fort en `+1` (`chr7:116699055`, `AG +0.59`), allongeant l'exon 2 de `+15 bp`, et abolit presque entièrement l'accepteur canonique (`AL -0.62`, de `0.66` à `0.04`, désormais marqué par un cercle rouge creux sur la piste 1D grâce à la règle A décrite en [Section 5.2](#52-dessiner-les-arcs--courbes-de-bézier-épaisseur-couleurs-et-cercle-dabolition-1d-render_spliceai2_sashimi-resolve_corner_anchor)). Les trois jonctions gagnées du TSV valent `JG +0.54 / +0.42 / +0.22`, et les deux jonctions perdues `JL -0.71 / -0.35`.
 
-**D'où sortent les deux autres jonctions.** La jonction gagnée `+0.42` et la jonction perdue `-0.35` partent toutes deux de la position `-3254`, soit `chr7:116699054 - 3254 = chr7:116695800`. Elles s'écrivent `JG -3254->+1` et `JL -3254->+16`. Or cette position ne correspond à rien dans `MET.json` côté RefSeq. C'est en fait le **donneur canonique `c5` de l'exon 2 de l'isoforme Ensembl/GENCODE `ENST00000456159.1`**, un exon alternatif que RefSeq ne connaît pas. Comme SpliceAI2 prédit sur tout le locus, ce donneur est déjà actif à l'état sauvage, et il s'épisse vers l'accepteur canonique de l'exon 2 (`+16`). Quand le variant déplace l'accepteur de l'exon 2 vers `+1`, ce flux suit simplement le mouvement : il quitte `+16` (d'où `JL -3254->+16`) pour rejoindre `+1` (d'où `JG -3254->+1`). Au passage, le signal 1D du donneur `chr7:116695800` baisse à peine, de `0.46` à `0.41` (**`-0.05`**).
+**D'où sortent les deux autres jonctions.** La jonction gagnée `+0.42` et la jonction perdue `-0.35` partent toutes deux de `-3254` (`chr7:116695800`), qui correspond au **donneur canonique `c5` de l'exon 2 de l'isoforme Ensembl/GENCODE `ENST00000456159.1`**, absente de RefSeq. Lorsque le variant déplace l'accepteur de l'exon 2 de `+16` vers `+1`, ce donneur préexistant suit passivement le mouvement (`JL -3254->+16` puis `JG -3254->+1`).
 
-**Pourquoi il faut les filtrer, et comment.** Affichées telles quelles, ces deux jonctions apparaîtraient comme un nouvel événement et une perte non annotée, alors qu'elles ne font que refléter le même déplacement d'accepteur vu depuis une autre isoforme. Elles encombreraient `#spliceai2_outcomes_table` et le SVG, d'autant que l'écho `JG` peut se retrouver au premier rang, devant la vraie jonction RefSeq. Pour les retirer sans jamais masquer une vraie biologie, le parseur travaille en deux temps.
+**Le filtre à 4 conditions (seuils de détection conservés à `0.05`).** Avant d'examiner les jonctions en règle 2, une pré-passe indépendante de l'ordre recense les extrémités déjà expliquées (`pe_donors`, `pe_acceptors`, `covered_nm_donors`, `covered_nm_acceptors` pour les `JG >= 0.10` ayant leurs deux bouts sur le `NM_` affiché). Une jonction `JG` résiduelle n'est écartée des conséquences et du SVG (tout en restant dans `#spliceai2_full_table`) que si les **quatre** conditions sont réunies :
 
-*Premier temps : repérer ce qui est déjà expliqué, sans dépendre de l'ordre.* Avant d'examiner une seule jonction avec la règle 2, le parseur note les extrémités des pseudo-exons de la règle 1 (`pe_donors`, `pe_acceptors`), puis toutes les extrémités de jonctions dont **les deux** bouts appartiennent au transcrit affiché (`covered_nm_donors`, `covered_nm_acceptors`), quel que soit leur rang `k` dans le TSV. Peu importe donc que l'écho arrive avant ou après la jonction principale.
+1. une seule extrémité `u_pos` est inconnue du transcrit affiché (et n'est pas un bord de pseudo-exon) ;
+2. l'extrémité connue est déjà expliquée par une jonction interne au transcrit (`s_covered`), ce qui protège les introns géants `> 32.7 kb` ;
+3. aucun gain 1D `>= 0.05` n'est prédit en `u_pos` (`not has_1d_gain_at_u`) ;
+4. une activité sauvage préexistante est prouvée (`JL ref >= 0.05` vers le site canonique `s_canon`, ou perte 1D `ref >= 0.20` en `u_pos`).
 
-*Second temps : les 4 conditions pour écarter un écho préexistant.* Une jonction `JG` n'est retirée des conséquences et du SVG que si les quatre conditions suivantes sont réunies en même temps :
-1. **Une seule de ses extrémités est inconnue du transcrit affiché, et ce n'est pas une extrémité de pseudo-exon.** L'extrémité inconnue est notée `u_pos`, l'autre est sur le transcrit affiché. Les sites de pseudo-exon reconnus par la règle 1 ne sont jamais concernés.
-2. **L'extrémité connue est déjà expliquée par une jonction principale du transcrit (`s_covered`).** C'est cette condition qui protège les introns géants, au-delà de `32.7 kb`. Si l'exon partenaire est hors de la fenêtre de `+/-32.7 kb` lue par le modèle (par exemple l'exon 1 à `49 kb` de l'exon 2, dans le deuxième cas du test de non-régression), aucune jonction interne au transcrit ne couvre `+1`. `s_covered` vaut alors `False`, et la jonction `-3254->+1` est conservée car c'est la seule preuve disponible (`Novel 5'ss to Exon 2 (+15 bp 3'ss)`).
-3. **Aucun gain 1D n'est prédit à l'extrémité inconnue (`not has_1d_gain_at_u`).** On entend par là un `DG` ou un `AG` d'au moins `0.05` en `u_pos`. Un site réellement créé par le variant porte un tel gain, et il ne peut donc jamais être filtré. C'est le cas de `MET:c.-15+3300A>G`, en `-4`.
-4. **L'extrémité inconnue était déjà active avant la mutation (`had_wt_pair_loss or had_wt_1d_site`).** Il en faut la preuve dans le TSV : soit une perte `JL` (avec `ref >= 0.05`) qui relie `u_pos` au site d'épissage canonique `s_canon` du même exon (ici `JL -3254->+16`), soit une perte 1D (`DL` ou `AL`) en `u_pos` avec `ref >= 0.20` (ici `0.46 -> 0.41`).
-
-Même écartée, la jonction ne disparaît pas des données : le filtre n'agit que sur `outcomes` et sur les arcs du SVG (`altJxns`, `refJxns`). Les trois rangs bruts de `JG` (`+0.54 / +0.42 / +0.22`) et de `JL` (`-0.71 / -0.35`) restent consultables dans `full6`, c'est-à-dire dans `#spliceai2_full_table`.
-
-**Et du côté des jonctions perdues.** La règle 3 applique la même logique avec `is_echo_loss` (`md_utilities.py:4457-4498`). La perte `JL -3254->+16` aboutit à l'accepteur canonique `+16`, qui est déjà expliqué par la perte canonique `Canonical loss (Exon 1->Exon 2)` (`canon_lost_acceptors`), et aucune perte 1D d'au moins `0.10` n'est prédite en `-3254`. Elle est donc gardée dans `full6`, mais retirée des conséquences et du SVG. Au final, `MET:c.-14-17T>A` affiche exactement trois conséquences : `o1` (`Cryptic 3'ss`, `+15 bp`), `o2` (le saut de l'exon 2) et `l1` (la perte canonique).
-
-```python
-# MobiDetailsApp/md_utilities.py:4027-4065 et 4098-4132 (repérage des extrémités déjà couvertes, puis les 4 conditions pour écarter un écho)
-        # track Rule 1 pseudo-exon splice anchors and order-independent primary NM_curr endpoints
-        pe_donors = set()
-        pe_acceptors = set()
-        for pe in pseudo_exons:
-            if strand == '+':
-                pe_donors.add(pe['end'] + 1)
-                pe_acceptors.add(pe['start'] - 1)
-            else:
-                pe_donors.add(pe['start'] - 1)
-                pe_acceptors.add(pe['end'] + 1)
-
-        covered_nm_donors = set()
-        covered_nm_acceptors = set()
-        for u_idx in used_gain_idx:
-            covered_nm_donors.add(jxn_gains[u_idx]['dPos'])
-            covered_nm_acceptors.add(jxn_gains[u_idx]['aPos'])
-
-        for idx, jg in enumerate(jxn_gains):
-            if idx in used_gain_idx:
-                continue
-            if jg['delta'] < 0.05:
-                continue
-            if jg['k'] > 0 and jg['delta'] < 0.10:
-                continue
-            intra_ins_pre = is_intra_insertion(jg['dDist'], jg['ref']) or is_intra_insertion(jg['aDist'], jg['ref'])
-            d_oob_pre = exon_count > 0 and (jg['dPos'] < tx_start or jg['dPos'] > tx_end)
-            a_oob_pre = exon_count > 0 and (jg['aPos'] < tx_start or jg['aPos'] > tx_end)
-            if d_oob_pre or a_oob_pre or intra_ins_pre:
-                continue
-            d_idx_pre, _ = _find_spliceai2_exon_site(
-                jg['dPos'], tx_exons, strand, tx_start, tx_end, 'don', abolished_anchors
-            )
-            a_idx_pre, _ = _find_spliceai2_exon_site(
-                jg['aPos'], tx_exons, strand, tx_start, tx_end, 'acc', abolished_anchors
-            )
-            if d_idx_pre != -1 and a_idx_pre != -1:
-                covered_nm_donors.add(jg['dPos'])
-                covered_nm_acceptors.add(jg['aPos'])
-...
-            # 4-lock filter for redundant pre-existing non-RefSeq partner echoes
-            if not donor_outside and not acceptor_outside and not intra_ins:
-                u_pos = None
-                u_type = None
-                s_covered = False
-                s_canon = None
-                if donor_idx == -1 and not d_is_pe and acceptor_idx != -1:
-                    u_pos = jg['dPos']
-                    u_type = 'don'
-                    s_covered = jg['aPos'] in covered_nm_acceptors
-                    s_canon = tx_exons[acceptor_idx]['c3']
-                elif acceptor_idx == -1 and not a_is_pe and donor_idx != -1:
-                    u_pos = jg['aPos']
-                    u_type = 'acc'
-                    s_covered = jg['dPos'] in covered_nm_donors
-                    s_canon = tx_exons[donor_idx]['c5']
-                if u_pos is not None and s_covered:
-                    has_1d_gain_at_u = any(
-                        s['sign'] > 0 and s['delta'] >= 0.05 and s['type'] == u_type and s['gPos'] == u_pos
-                        for s in active_1d
-                    )
-                    if not has_1d_gain_at_u:
-                        had_wt_pair_loss = s_canon is not None and any(
-                            (
-                                (u_type == 'don' and jl['dPos'] == u_pos and jl['aPos'] == s_canon) or
-                                (u_type == 'acc' and jl['aPos'] == u_pos and jl['dPos'] == s_canon)
-                            ) and jl['ref'] >= 0.05
-                            for jl in jxn_losses
-                        )
-                        had_wt_1d_site = any(
-                            s['sign'] < 0 and s['ref'] >= 0.20 and s['type'] == u_type and s['gPos'] == u_pos
-                            for s in active_1d
-                        )
-                        if had_wt_pair_loss or had_wt_1d_site:
-                            continue
-```
+La règle 3 applique la même logique (`is_echo_loss`) sur les pertes `JL` non annotées qui pointent vers un site canonique déjà expliqué par une perte canonique (`canon_lost_donors` / `canon_lost_acceptors`), sans perte 1D `>= 0.10` sur le bout inconnu.
 
 ![Capture produit MobiDetails du filtre anti-écho sur MET:c.-14-17T>A](img/spliceai2/ui_met_echo_filter.png)
 
-*Figure 3.4b - Effet concret du filtre anti-écho sur `NM_000245.4(MET):c.-14-17T>A` : le tableau interprété `#spliceai2_outcomes_table` est épuré à trois événements biologiques (`o1`, `o2`, `l1`), tandis que la table complète `#spliceai2_full_table` dépliée conserve intégralement les échos bruts hors RefSeq (`JG +0.42 (-3254 -> +1)` et `JL -0.35 (-3254 -> +16)`) et que `#sai2_visual_block` reste lisible.*
+*Figure 3.4b - Effet concret du filtre anti-écho sur `NM_000245.4(MET):c.-14-17T>A` : le tableau interprété `#spliceai2_outcomes_table` retient trois conséquences propres avec cellules 1D empilées (`AL` + `DL`), la table brute `#spliceai2_full_table` conserve les échos (`JG +0.42` et `JL -0.35`), et la piste 1D du Sashimi matérialise l'abolition de l'accepteur canonique (`0.66 -> 0.04`) par un cercle creux rouge.*
 
-#### Règle 2 : les autres jonctions gagnées (`md_utilities.py:4067-4446`)
+#### Règle 2 : les autres jonctions gagnées (`md_utilities.py:4105-4510`, calibration `cb9004c`)
 
-**Quelles jonctions sont retenues.** Un gain `JG` de moins de `0.05` n'apparaît jamais dans les conséquences. Ce plancher de `0.05` est le même pour les règles 2, 3 et 4. Pour les rangs secondaires (`k > 0`), on demande en plus `delta >= 0.10` : on garde ainsi les vrais effets multiples, comme les trois jonctions de *MET* (`+0.56` / `+0.42` / `+0.27`), sans afficher les fluctuations à `+0.01` ou `+0.02`, qui restent visibles dans `#spliceai2_full_table`.
+**Admission autonome uniformisée à `>= 0.10`.** L'examen du preprint et des 17 cas GEL a conduit au commit `cb9004c` à aligner l'admission de toute conséquence autonome (règles 2, 3 et 4) sur le seuil bas officiel d'Illumina (**`>= 0.10`**, qui correspond à `0,1 %` d'usage relatif sur l'échelle `u^0.33`). Les fluctuations isolées entre `0.05` et `0.09` restent visibles dans `#spliceai2_full_table`, mais ne créent plus de ligne autonome trompeuse dans `#spliceai2_outcomes_table`. En revanche, le seuil **`0.05` est volontairement conservé** dans quatre rôles de couplage ou de garde où il évite de perdre des signaux secondaires réels : (1) la seconde jonction d'un pseudo-exon en règle 1 (`min >= 0.05`, `max >= 0.10`), (2) l'appariement 1D `match_1d_site`, (3) le filtre anti-écho à 4 conditions, et (4) la liaison `loss_site_oids` des sites 1D perdus lors d'un saut d'exon.
 
-**Dans quel ordre les cas sont examinés.** Chaque jonction retenue est classée dans le premier cas qui lui correspond :
-* **Jonction hors du transcrit ou à cheval sur son extrémité** : `Out-of-bounds junction:` ou `Boundary-crossing junction:`.
-* **Gain à l'intérieur d'une insertion** : `Intra-insertion junction gain:`, pour les raisons données plus haut (`dist == len(ref) - 1` et `ref == 0.0`).
-* **Création d'un intron dans un gène à un seul exon** : `De novo intron creation:`.
-* **Renforcement d'une jonction canonique** : les deux extrémités sont des sites d'épissage canoniques d'exons voisins, sans décalage, donc la structure du transcrit ne change pas. La règle regarde quand même si un site ou une jonction perd au moins `0.10` à l'intérieur de l'intron (`hidden_loss`, entre `intr_lo` et `intr_hi`). En effet, une jonction canonique qui se renforce reflète souvent la perte d'un exon cassette que le transcrit affiché n'annote pas. MobiDetails ajoute alors la mention `unannotated intronic site loss - check alternative isoforms`.
-* **Délétion interne d'un exon, ou exitron (`is_exitron`)** : les deux extrémités tombent dans le même exon, dans l'ordre donneur puis accepteur selon le brin (`dPos < aPos` sur `+`, `dPos > aPos` sur `-`). Une partie interne de l'exon est alors retirée (`Internal exon deletion (Exon X):`). La zone retirée est ajoutée à `exon['truncs']` sans modifier `altScale`, et `_vcf_indel_seg_adj` corrige `net_bp` si une indel chevauche cette zone.
-* **Saut d'un ou de plusieurs exons** (`acceptor_idx > donor_idx + 1`) : la longueur supprimée additionne celle de tous les exons sautés (`del_bp`), et tient compte d'un éventuel décalage simultané des bornes voisines (`net_bp`).
-* **Allongement ou raccourcissement d'un exon** (côté 5'ss, côté 3'ss, ou des deux côtés). Si le nouveau site était déjà utilisé à l'état sauvage (`jg['ref'] >= 0.10`), il est qualifié d'**`Alternative`** ; sinon (`jg['ref'] < 0.10`) de **`Cryptic`**. Pour un allongement, `_vcf_indel_seg_adj` corrige la longueur en présence d'une indel, afin de ne pas se tromper sur le cadre. Si une délétion compense exactement l'allongement (`shift_bp == 0`), le libellé le dit clairement : `0 bp net exon length change (extension offset by deletion)`. Enfin, `get_phase_tag` distingue les transcrits non codants (`NR_`), les pertes multiples de 3 (`multiple of 3 bp, frame-preserving length`) et les décalages de cadre (`not a multiple of 3 bp, frameshift if coding`). Pour un gain multiple de 3, il ajoute **`; check PTC`**, car des nucléotides introniques insérés en phase peuvent apporter un codon stop prématuré.
-* **Jonctions dont une seule extrémité est annotée** :
-  * si l'une des extrémités est un bord de pseudo-exon reconnu par la règle 1 (`d_is_pe` ou `a_is_pe`), la jonction devient `Novel 3'ss from Cryptic exon` ou `Novel 5'ss to Cryptic exon` (par exemple `-4->+19872` sur `MET:c.-15+3300A>G`) ;
-  * si l'une des extrémités tombe sur un exon RefSeq avec un décalage non nul (`shift_bp != 0`), ce décalage et son effet sur le cadre sont indiqués (par exemple `Novel 5'ss to Exon 2 (+15 bp 3'ss):`) ;
-  * si aucune des deux extrémités n'appartient au transcrit affiché, la jonction est simplement présentée comme `Junction gain (dDist->aDist):`.
+**Dans quel ordre les cas sont examinés (règles 2c, 2a, 2b, 2d).** Chaque jonction `JG >= 0.10` retenue (couleur `#c53030` pour le premier événement `out_counter == 1`, `#0f766e` pour les suivants) est classée dans le premier cas qui lui correspond :
 
-```python
-# MobiDetailsApp/md_utilities.py:4134-4138 et 4242-4257 (Exitron : donor_idx == acceptor_idx)
-            is_exitron = (
-                not donor_outside and not acceptor_outside and not intra_ins
-                and donor_idx != -1 and acceptor_idx == donor_idx
-                and ((strand == '+' and jg['dPos'] < jg['aPos']) or (strand == '-' and jg['dPos'] > jg['aPos']))
-            )
-...
-            elif is_exitron:
-                ex_num = tx_exons[donor_idx]['num']
-                excised_bp = abs(jg['aPos'] - jg['dPos']) + 1
-                adj = _vcf_indel_seg_adj(
-                    pos_int, ref_seq, alt_seq,
-                    min(jg['dPos'], jg['aPos']), max(jg['dPos'], jg['aPos'])
-                )
-                net_bp = -max(1, excised_bp + adj)
-                feat = 'Internal exon deletion (Exon {0}):'.format(ex_num)
-                opt_label = 'Exon {0} internal deletion ({1} bp, {2})'.format(
-                    ex_num, _sai2_signed_int(net_bp), get_short_phase(net_bp)
-                )
-                desc = '{0}:{1}->{2}, {3} bp intra-exonic splicing within Exon {4}'.format(
-                    chrom, jg['dPos'], jg['aPos'], _sai2_signed_int(net_bp), ex_num
-                )
-                phase_tag = get_phase_tag(net_bp, False)
-```
+* **Cas structuraux (2c)** : `Out-of-bounds junction:` / `Boundary-crossing junction:`, `Intra-insertion junction gain:` (`at/within inserted sequence`), `De novo intron creation:`, `Canonical junction reinforcement:` (avec détection `hidden_loss >= 0.10` d'un exon cassette intronic non annoté) et `Internal exon deletion (Exon X):` (exitron, `donor_idx == acceptor_idx`, avec correction `_vcf_indel_seg_adj`).
+* **Saut d'un ou plusieurs exons (2a, `acceptor_idx > donor_idx + 1`, `md_utilities.py:4299-4360`)** :
+    * Calcule la longueur supprimée `del_bp` et le bilan net `net_bp` (incluant un éventuel décalage cryptique combiné sur un exon flanquant).
+    * **Liaison causale 1D (`skip_targets` et `loss_site_oids`, `cb9004c`)** : un saut d'exon est causé par la perte du donneur et/ou de l'accepteur de l'exon sauté, et non par un gain aux bornes de la jonction de saut. Si aucun gain 1D n'était déjà attaché (`site_delta == '-'`), la règle appelle `match_1d_site(skip_targets, -1)` sur les `(c5, 'don')` et `(c3, 'acc')` de chaque exon sauté : le saut d'exon affiche alors ses sites 1D causaux en `sLines` (ex. `-0.90 (DL, 0 bp)` / `-0.12 (AL, -142 bp)` sur *MET* exon 14, ou `-0.40 (AL, -11 bp)` / `-0.35 (DL, -95 bp)` sur *PEX1*). En parallèle, les pertes 1D correspondantes (`sign == -1`, `delta >= 0.05`) sont enregistrées dans `loss_site_oids` (fusionné dans `real_site_map` uniquement pour `site['sign'] == -1`, afin qu'un gain colocalisé n'hérite jamais d'un `oid` de perte) et dans `covered_1d_sites`.
+    * **Usage basal sauvage (`ref >= 0.40`)** : lorsque la jonction de saut présente déjà un score sauvage `jg['ref'] >= 0.40` (soit `u >= 6,4 %` en usage linéaire, comme sur *PEX1* où le saut basal vaut 39,1 % chez les témoins, ou *CARMIL2* exon 22), le texte ajoute `, basal WT skipping`.
+* **Allongement ou raccourcissement d'exon (2b, `md_utilities.py:4361-4435`)** :
+    * **Toujours `Cryptic` + qualificatif `, basal WT usage` à `ref >= 0.40` (`cb9004c`)** : l'ancienne distinction `Alternative` dès `jg['ref'] >= 0.10` a été supprimée, car `0.10` sur l'échelle racine cubique ne représente que `0,1 %` d'usage (`0.10^3 = 0.001`), ce qui classait à tort des sites quasi silencieux comme « alternatifs ». Tous les décalages de borne sont désormais libellés `Cryptic 3'ss` / `Cryptic 5'ss` (et `Dual cryptic 5'ss/3'ss`), et la mention `, basal WT usage` n'est ajoutée que lorsque `jg['ref'] >= 0.40` (`u >= 6,4 %`, par exemple *VMAC* `ref = 0.50`, confirmé à 21,4 % chez les témoins RNA-seq).
+    * Gestion inchangée du plafond `300 / 1 000 bp`, de la compensation exacte `shift_bp == 0` (`extension offset by deletion`) et de `get_phase_tag` (`; check PTC` sur gain multiple de 3).
+* **Jonctions à une seule ou zéro extrémité annotée (2d)** : branche partant/arrivant d'un pseudo-exon (`Novel 3'ss from Cryptic exon` / `Novel 5'ss to Cryptic exon`), jonction rattachée à un seul exon RefSeq au-delà du plafond (`Novel 3'ss from Exon X` / `Novel 5'ss to Exon X`), ou gain purement intronique `Junction gain (dDist->aDist):`.
 
 ![Cas structuraux spéciaux traités par la règle 2c](img/spliceai2/plate_rule2c_special.svg)
 
-*Figure 3.4c - Synthèse des quatre cas structuraux pris en charge en amont par la règle 2c : délétion interne d'exon (exitron), renforcement d'une jonction canonique avec perte cachée, gain replié à l'intérieur d'une insertion (`is_intra_insertion`) et jonction franchissant une borne du transcrit.*
+*Figure 3.4c - Synthèse des quatre cas structuraux pris en charge en amont par la règle 2c : délétion interne d'exon (exitron), renforcement d'une jonction canonique avec perte cachée, gain replié au niveau d'une insertion (`is_intra_insertion`) et jonction franchissant une borne du transcrit.*
 
 ```python
-# MobiDetailsApp/md_utilities.py:4258-4274 et 4298-4301 (Saut d'exon simple ou multi-exons)
+# MobiDetailsApp/md_utilities.py:4299-4360 (Règle 2a : saut d'exon, liaison 1D causale skip_targets/loss_site_oids et basal WT skipping)
             elif donor_idx != -1 and acceptor_idx != -1 and acceptor_idx > donor_idx + 1:
                 skipped_exons = tx_exons[donor_idx + 1:acceptor_idx]
                 del_bp = 0
+                skip_targets = []
                 for skipped_ex in skipped_exons:
                     skipped_ex['skippedBy'].append(outcome_id)
                     skipped_ex['skipDeltas'].append(jg['delta'])
                     del_bp += skipped_ex['end'] - skipped_ex['start'] + 1
+                    if skipped_ex['c5'] is not None:
+                        skip_targets.append((skipped_ex['c5'], 'don'))
+                    if skipped_ex['c3'] is not None:
+                        skip_targets.append((skipped_ex['c3'], 'acc'))
+                if skip_targets:
+                    if site_delta == '-':
+                        site_delta, site_color, site_sub, site_lines = match_1d_site(skip_targets, -1)
+                    for target_pos, target_type in skip_targets:
+                        if any(
+                            s['sign'] == -1 and s['delta'] >= 0.05
+                            and s['type'] == target_type and s['gPos'] == target_pos
+                            for s in active_1d
+                        ):
+                            loss_site_oids.setdefault((target_type, target_pos), set()).add(outcome_id)
+                            covered_1d_sites.add((target_type, target_pos, -1))
                 donor_net = (donor_shift or 0) + donor_ext_adj
                 acceptor_net = (acceptor_shift or 0) + acceptor_ext_adj
                 net_bp = donor_net + acceptor_net - del_bp
-                if len(skipped_exons) == 1:
-                    skip_label = 'Exon {0}'.format(skipped_exons[0]['num'])
-                    skip_opt = skip_label
-                else:
-                    skip_label = 'Exons {0}-{1}'.format(skipped_exons[0]['num'], skipped_exons[-1]['num'])
-                    skip_opt = 'Exons {0}\u2013{1}'.format(skipped_exons[0]['num'], skipped_exons[-1]['num'])
-                feat_extra = []
 ...
                 desc = '{0}:{1}->{2}, -{3} bp deletion of {4}{5}{6}'.format(
                     chrom, jg['dPos'], jg['aPos'], del_bp, skip_label, desc_extra, net_str
                 )
+                if jg['ref'] >= 0.40:
+                    desc += ', basal WT skipping'
                 phase_tag = get_phase_tag(net_bp, net_bp > 0)
 ```
 
 ```python
-# MobiDetailsApp/md_utilities.py:3829-3836 et 4329-4355 (effet sur le cadre de lecture et cas shift_bp == 0)
-    def get_phase_tag(nt_delta, is_gain):
-        if is_non_coding:
-            return 'non-coding transcript'
-        if abs(nt_delta) % 3 == 0:
-            if is_gain:
-                return 'multiple of 3 bp, frame-preserving length; check PTC'
-            return 'multiple of 3 bp, frame-preserving length'
-        return 'not a multiple of 3 bp, frameshift if coding'
-...
-            elif acceptor_idx != -1 and acceptor_shift == 0 and donor_idx != -1 and acceptor_idx == donor_idx + 1 and donor_shift:
-                ex_num = tx_exons[donor_idx]['num']
-                shift_bp = donor_shift + donor_ext_adj
-                site_prefix = 'Alternative' if jg['ref'] >= 0.10 else 'Cryptic'
-                site_short = 'alt.' if jg['ref'] >= 0.10 else 'cryptic'
-                feat = '{0} 5\'ss (Exon {1}, {2} bp):'.format(site_prefix, ex_num, _sai2_signed_int(shift_bp))
+# MobiDetailsApp/md_utilities.py:4361-4387 (Règle 2b : toujours Cryptic + ', basal WT usage' à ref >= 0.40)
+            elif donor_idx != -1 and donor_shift == 0 and acceptor_idx == donor_idx + 1 and acceptor_shift:
+                ex_num = tx_exons[acceptor_idx]['num']
+                shift_bp = acceptor_shift + acceptor_ext_adj
+                feat = 'Cryptic 3\'ss (Exon {0}, {1} bp):'.format(ex_num, _sai2_signed_int(shift_bp))
                 if shift_bp == 0:
-                    opt_label = "Exon {0} 5'ss (0 bp net, {1}, {2})".format(
-                        ex_num, site_short, get_short_phase(shift_bp)
+                    opt_label = "Exon {0} 3'ss (0 bp net, cryptic, {1})".format(
+                        ex_num, get_short_phase(shift_bp)
                     )
-                    desc = '{0}:{1}->{2}, 0 bp net exon length change (extension offset by deletion) at Exon {3} 5\'ss'.format(
+                    desc = '{0}:{1}->{2}, 0 bp net exon length change (extension offset by deletion) at Exon {3} 3\'ss'.format(
                         chrom, jg['dPos'], jg['aPos'], ex_num
                     )
                 else:
@@ -1239,141 +1107,31 @@ Même écartée, la jonction ne disparaît pas des données : le filtre n'agit q
                     else:
                         kind_txt = '{0} bp exon truncation'.format(shift_bp)
                         kind_short = 'truncation'
-                    opt_label = "Exon {0} {1} ({2} bp, {3} 5'ss, {4})".format(
-                        ex_num, kind_short, _sai2_signed_int(shift_bp), site_short, get_short_phase(shift_bp)
+                    opt_label = "Exon {0} {1} ({2} bp, cryptic 3'ss, {3})".format(
+                        ex_num, kind_short, _sai2_signed_int(shift_bp), get_short_phase(shift_bp)
                     )
-                    desc = '{0}:{1}->{2}, {3} at Exon {4} 5\'ss'.format(
+                    desc = '{0}:{1}->{2}, {3} at Exon {4} 3\'ss'.format(
                         chrom, jg['dPos'], jg['aPos'], kind_txt, ex_num
                     )
+                if jg['ref'] >= 0.40:
+                    desc += ', basal WT usage'
                 phase_tag = get_phase_tag(shift_bp, shift_bp > 0)
-```
-
-```python
-# MobiDetailsApp/md_utilities.py:4372-4417 (jonctions dont une seule extrémité est annotée)
-            elif d_is_pe and acceptor_idx == -1:
-                feat = "Novel 3'ss from Cryptic exon ({0}->{1}):".format(
-                    _sai2_signed_int(jg['dDist']), _sai2_signed_int(jg['aDist'])
-                )
-                desc = '{0}:{1}->{2} (Cryptic exon 5\'ss to unannotated intronic 3\'ss)'.format(
-                    chrom, jg['dPos'], jg['aPos']
-                )
-            elif a_is_pe and donor_idx == -1:
-                feat = "Novel 5'ss to Cryptic exon ({0}->{1}):".format(
-                    _sai2_signed_int(jg['dDist']), _sai2_signed_int(jg['aDist'])
-                )
-                desc = '{0}:{1}->{2} (unannotated intronic 5\'ss to Cryptic exon 3\'ss)'.format(
-                    chrom, jg['dPos'], jg['aPos']
-                )
-            elif donor_idx != -1 and acceptor_idx == -1:
-                ex_num = tx_exons[donor_idx]['num']
-                shift_bp = (donor_shift or 0) + donor_ext_adj
-                if shift_bp == 0:
-                    feat = "Novel 3'ss from Exon {0}:".format(ex_num)
-                    desc = '{0}:{1}->{2} (Exon {3} 5\'ss to unannotated 3\'ss)'.format(
-                        chrom, jg['dPos'], jg['aPos'], ex_num
-                    )
-                else:
-                    feat = "Novel 3'ss from Exon {0} ({1} bp 5'ss):".format(
-                        ex_num, _sai2_signed_int(shift_bp)
-                    )
-                    desc = '{0}:{1}->{2}, {3} bp at Exon {4} 5\'ss to unannotated 3\'ss'.format(
-                        chrom, jg['dPos'], jg['aPos'], _sai2_signed_int(shift_bp), ex_num
-                    )
-                    phase_tag = get_phase_tag(shift_bp, shift_bp > 0)
-            elif acceptor_idx != -1 and donor_idx == -1:
-                ex_num = tx_exons[acceptor_idx]['num']
-                shift_bp = (acceptor_shift or 0) + acceptor_ext_adj
-                if shift_bp == 0:
-                    feat = "Novel 5'ss to Exon {0}:".format(ex_num)
-                    desc = '{0}:{1}->{2} (unannotated 5\'ss to Exon {3} 3\'ss)'.format(
-                        chrom, jg['dPos'], jg['aPos'], ex_num
-                    )
-                else:
-                    feat = "Novel 5'ss to Exon {0} ({1} bp 3'ss):".format(
-                        ex_num, _sai2_signed_int(shift_bp)
-                    )
-                    desc = '{0}:{1}->{2}, unannotated 5\'ss to {3} bp at Exon {4} 3\'ss'.format(
-                        chrom, jg['dPos'], jg['aPos'], _sai2_signed_int(shift_bp), ex_num
-                    )
-                    phase_tag = get_phase_tag(shift_bp, shift_bp > 0)
 ```
 
 ![Jonctions rattachées à un seul site canonique et jonctions non annotées classées par la règle 2d](img/spliceai2/plate_rule2d_unanchored.svg)
 
 *Figure 3.4d - Classification des jonctions à une seule extrémité connue ou purement introniques dans la règle 2d : branche rattachée à un bord de pseudo-exon (`MET -4 -> +19872`), jonction rattachée à un seul site canonique au-delà du plafond d'allongement et gain intronique sans site canonique RefSeq.*
 
-#### Règle 3 : les jonctions perdues (`md_utilities.py:4448-4615` et `4797-4818`)
+#### Règle 3 : les jonctions perdues (`md_utilities.py:4515-4685` et `4895-4945`)
 
-**Trois niveaux d'exigence, jamais sous `0.05`.** La perte d'une jonction canonique entre deux exons voisins touche directement la structure principale du transcrit, et elle sert au calcul de la hauteur réduite des exons dans le Sashimi (`altScale`, par exemple `JL[2] = -0.20` sur `Exon 13->Exon 14` dans *MET*). Elle s'affiche donc dès qu'elle est au premier rang avec `delta >= 0.05`, ou à n'importe quel rang avec `delta >= 0.10`. Une perte sur une jonction annotée mais non voisine (`Exon i -> Exon j`), ou sur une extrémité non annotée, est moins directement interprétable. On lui demande d'être au premier rang avec `delta >= 0.05`, ou d'atteindre `0.25`. Pour les extrémités non annotées, il faut en plus que ce ne soit pas un écho (`not is_echo_loss`). Dans tous les cas, les trois rangs bruts de `JL` restent dans `#spliceai2_full_table`.
+**Seuil uniforme `>= 0.10` (jamais sous `0.10`).** La perte d'une jonction canonique entre deux exons voisins s'affiche dès `jl['delta'] >= 0.10` (quel que soit son rang `k`), et alimente le calcul linéaire de `altScale` (`ref >= 0.30`). Une perte sur une jonction annotée non voisine (`Exon i -> Exon j`) ou non annotée (hors `is_echo_loss`) exige `(jl['k'] == 0 and jl['delta'] >= 0.10) or jl['delta'] >= 0.25`. Les trois rangs bruts de `JL` restent consultables dans `#spliceai2_full_table`.
 
-**Expliquer une perte canonique qui n'a pas de gain en face.** Le réseau de SpliceAI2 lit `196 608 bp` de séquence mais ne produit ses prédictions que sur les **`65 536 bp` centraux** (Methods p. 21 et Fig. 1a). La fonction `in_sai2_win` vérifie qu'une position est bien dans cette fenêtre (`-32768 <= (g_coord - pos_int) <= 32767`). Quand une jonction canonique est perdue, on cherche un gain qui l'explique (`has_coupled_gain`). Seuls comptent les gains `JG >= 0.10` liés à l'intron perdu, à ses exons voisins, ou à un saut qui englobe cet intron. Un gain lointain sans rapport ne doit pas empêcher d'afficher la note explicative. S'il n'y a pas de gain associé, la règle précise la situation : exon terminal (`5' terminal exon` ou `3' terminal exon - exon skipping not possible`), site voisin hors de la fenêtre (`flanking canonical site beyond +/-32.7 kb window - skipping not assessable`), ou perte dans la fenêtre sans aucun gain 2D (`no coupled 2D junction gain >= 0.10 within +/-32.7 kb - possible intron retention or transcript loss`).
+**Expliquer une perte canonique sans gain couplé.** La fonction `in_sai2_win` vérifie l'appartenance à la fenêtre centrale prédite de **`65 536 bp`** (`-32768 <= (g_coord - pos_int) <= 32767`). S'il n'existe aucun gain `JG >= 0.10` relié à l'intron perdu, à ses exons voisins ou à un saut englobant (`has_coupled_gain`), la règle ajoute une note explicite : exon terminal (`5'/3' terminal exon - exon skipping not possible`), site voisin hors fenêtre (`flanking canonical site beyond +/-32.7 kb window - skipping not assessable`), ou perte isolée dans la fenêtre (`no coupled Top-3 2D junction gain >= 0.10 within +/-32.7 kb - possible intron retention or transcript loss`, en rappelant explicitement la troncature Top-3 du TSV).
 
-**Dessiner aussi les pertes non canoniques retenues.** Toute perte non canonique ou non annotée qui figure dans les conséquences (`l1`, `l2`...) et qui ne fait pas partie des jonctions canoniques voisines reçoit son arc sauvage (`refJxns`) et son arc mutant (`altJxns`). L'arc mutant est gris ardoise (`#64748b`) s'il reste un flux résiduel (`alt >= 0.02`), ou devient un arc fantôme (`lostGhost: True`, `#94a3b8`) sinon. Ses extrémités sont enregistrées dans `site_oids`, si bien que sélectionner `l1` dans le SVG n'affiche jamais un graphique vide.
-
-```python
-# MobiDetailsApp/md_utilities.py:4454-4522 (in_sai2_win, is_echo_loss & has_coupled_gain ciblé)
-        def in_sai2_win(g_coord):
-            return -32768 <= (g_coord - pos_int) <= 32767
-
-        canon_lost_donors = set()
-        canon_lost_acceptors = set()
-        for jl in jxn_losses:
-            if jl['delta'] < 0.05:
-                continue
-            c_d_idx, c_d_shift = _find_spliceai2_exon_site(
-                jl['dPos'], tx_exons, strand, tx_start, tx_end, 'don'
-            )
-            c_a_idx, c_a_shift = _find_spliceai2_exon_site(
-                jl['aPos'], tx_exons, strand, tx_start, tx_end, 'acc'
-            )
-            if c_d_idx != -1 and c_d_shift == 0 and c_a_idx == c_d_idx + 1 and c_a_shift == 0:
-                canon_lost_donors.add(jl['dPos'])
-                canon_lost_acceptors.add(jl['aPos'])
-...
-            is_canon = donor_idx != -1 and donor_shift == 0 and acceptor_idx == donor_idx + 1 and acceptor_shift == 0
-            is_annot_pair = donor_idx != -1 and donor_shift == 0 and acceptor_idx != -1 and acceptor_shift == 0 and acceptor_idx > donor_idx + 1
-            is_echo_loss = False
-            if not is_canon and not is_annot_pair:
-                if donor_idx == -1 and acceptor_idx != -1 and acceptor_shift == 0 and jl['aPos'] in canon_lost_acceptors:
-                    if not any(
-                        s['sign'] < 0 and s['delta'] >= 0.10 and s['type'] == 'don' and s['gPos'] == jl['dPos']
-                        for s in active_1d
-                    ):
-                        is_echo_loss = True
-                elif acceptor_idx == -1 and donor_idx != -1 and donor_shift == 0 and jl['dPos'] in canon_lost_donors:
-                    if not any(
-                        s['sign'] < 0 and s['delta'] >= 0.10 and s['type'] == 'acc' and s['gPos'] == jl['aPos']
-                        for s in active_1d
-                    ):
-                        is_echo_loss = True
-
-            extra_note = ''
-            if is_canon:
-                intr_lo = min(tx_exons[donor_idx]['end'], tx_exons[acceptor_idx]['end'])
-                intr_hi = max(tx_exons[donor_idx]['start'], tx_exons[acceptor_idx]['start'])
-                has_coupled_gain = False
-                for jg in jxn_gains:
-                    if jg['delta'] < 0.10:
-                        continue
-                    jg_d_idx, _ = _find_spliceai2_exon_site(
-                        jg['dPos'], tx_exons, strand, tx_start, tx_end, 'don', abolished_anchors
-                    )
-                    jg_a_idx, _ = _find_spliceai2_exon_site(
-                        jg['aPos'], tx_exons, strand, tx_start, tx_end, 'acc', abolished_anchors
-                    )
-                    if (
-                        jg_d_idx == donor_idx
-                        or jg_a_idx == acceptor_idx
-                        or intr_lo < jg['dPos'] < intr_hi
-                        or intr_lo < jg['aPos'] < intr_hi
-                        or (jg_d_idx != -1 and jg_a_idx != -1 and jg_d_idx < donor_idx and jg_a_idx > acceptor_idx)
-                    ):
-                        has_coupled_gain = True
-                        break
-```
+**Arcs des pertes non canoniques retenues.** Chaque perte retenue dans `outcomes` reçoit ses entrées `jLines`/`sLines`, enregistre ses extrémités dans `covered_1d_sites`, et porte sur le SVG un arc mutant gris ardoise `#64748b` si `alt >= 0.02`, ou un arc fantôme `lostGhost: True` (`#94a3b8`) si `alt < 0.02`.
 
 ```python
-# MobiDetailsApp/md_utilities.py:4569-4614 (trois niveaux d'exigence pour les pertes JL, jamais sous 0.05)
+# MobiDetailsApp/md_utilities.py:4635-4685 (Règle 3 : paliers JL >= 0.10, covered_1d_sites et jLines/sLines)
             if is_canon:
                 feat = 'Canonical loss (Exon {0}->Exon {1}):'.format(
                     tx_exons[donor_idx]['num'], tx_exons[acceptor_idx]['num']
@@ -1381,7 +1139,7 @@ Même écartée, la jonction ne disparaît pas des données : le filtre n'agit q
                 opt_label = 'Canonical junction loss (Exon {0}\u2192{1})'.format(
                     tx_exons[donor_idx]['num'], tx_exons[acceptor_idx]['num']
                 )
-                show_in_outcomes = (jl['k'] == 0 and jl['delta'] >= 0.05) or jl['delta'] >= 0.10
+                show_in_outcomes = jl['delta'] >= 0.10
             elif is_annot_pair:
                 feat = 'Non-canonical junction loss (Exon {0}->Exon {1}):'.format(
                     tx_exons[donor_idx]['num'], tx_exons[acceptor_idx]['num']
@@ -1389,7 +1147,7 @@ Même écartée, la jonction ne disparaît pas des données : le filtre n'agit q
                 opt_label = 'Non-canonical junction loss (Exon {0}\u2192{1})'.format(
                     tx_exons[donor_idx]['num'], tx_exons[acceptor_idx]['num']
                 )
-                show_in_outcomes = (jl['k'] == 0 and jl['delta'] >= 0.05) or jl['delta'] >= 0.25
+                show_in_outcomes = (jl['k'] == 0 and jl['delta'] >= 0.10) or jl['delta'] >= 0.25
             else:
                 feat = 'Unannotated junction loss ({0}->{1}):'.format(
                     _sai2_signed_int(jl['dDist']), _sai2_signed_int(jl['aDist'])
@@ -1398,21 +1156,26 @@ Même écartée, la jonction ne disparaît pas des données : le filtre n'agit q
                     _sai2_signed_int(jl['dDist']), _sai2_signed_int(jl['aDist'])
                 )
                 show_in_outcomes = (not is_echo_loss) and (
-                    (jl['k'] == 0 and jl['delta'] >= 0.05) or jl['delta'] >= 0.25
+                    (jl['k'] == 0 and jl['delta'] >= 0.10) or jl['delta'] >= 0.25
                 )
 
             loss_id = ''
             if show_in_outcomes:
                 loss_counter += 1
                 loss_id = 'l{0}'.format(loss_counter)
+                covered_1d_sites.add(('don', jl['dPos'], -1))
+                covered_1d_sites.add(('acc', jl['aPos'], -1))
+                jl_color = get_splice_predictor_color('spliceai2', jl['delta'])
+                jl_sub = '(from {0:.2f} to {1:.2f})'.format(jl['ref'], jl['alt'])
                 outcomes.append({
                     'id': loss_id,
                     'feat': feat,
                     'optLabel': opt_label,
                     'jDelta': jl['sTxt'],
-                    'jColor': get_splice_predictor_color('spliceai2', jl['delta']),
-                    'jSub': '(from {0:.2f} to {1:.2f})'.format(jl['ref'], jl['alt']),
-                    'sDelta': site_delta, 'sColor': site_color, 'sSub': site_sub,
+                    'jColor': jl_color,
+                    'jSub': jl_sub,
+                    'jLines': [{'delta': jl['sTxt'], 'color': jl_color, 'sub': jl_sub}],
+                    'sDelta': site_delta, 'sColor': site_color, 'sSub': site_sub, 'sLines': site_lines,
                     'desc': '{0}:{1}->{2}, from {3:.2f} to {4:.2f}{5}'.format(
                         chrom, jl['dPos'], jl['aPos'], jl['ref'], jl['alt'], extra_note
                     )
@@ -1426,56 +1189,83 @@ Même écartée, la jonction ne disparaît pas des données : le filtre n'agit q
 
 *Figure 3.4e - Filtrage de `#sai2_visual_block` sur la perte canonique `l1` (`Canonical junction loss (Exon 14 → 15) [-0.87]`) via le menu `Display:` : sur la piste `Mutant (ALT)`, la jonction abolie (`alt = 0.00 < 0.02`) apparaît comme un arc fantôme pointillé `0.00` (`lostGhost: True`) face au `0.87` de la piste `Wild-Type (REF)`, accompagné du cercle vert creux à `0.0` sur la piste `1D Sites (ALT)`.*
 
-#### Règle 4 : quand il ne reste qu'un signal 1D (`md_utilities.py:4640-4673`)
+#### Règle 4 : site 1D dominant non couvert et cas des introns géants `> 32.7 kb` (`md_utilities.py:4710-4805`, commit `fc1c422`)
 
-Il arrive qu'aucune des trois premières règles ne produise de conséquence, alors qu'un site 1D bouge d'au moins `0.05` (`top_1d is not None and top_1d['delta'] >= 0.05`, avec le même plancher que pour les règles 2 et 3). MobiDetails affiche alors une ligne de repli, `1D Donor gain:`, `1D Donor loss:`, `1D Acceptor gain:` ou `1D Acceptor loss:`, complétée si possible par l'exon le plus proche (`r4_ex_note`, calculée avec `_find_spliceai2_exon_site`, sauf pour un gain situé dans une insertion). Ce cas se rencontre surtout dans les très grands introns, au-delà de `32.7 kb` : le site proche du variant est bien dans la fenêtre centrale de `65 536 bp` et reçoit un score 1D net, mais son exon partenaire est hors de la fenêtre, si bien qu'aucune jonction 2D `JG`/`JL` d'au moins `0.05` ne peut être prédite.
+**Pourquoi `if not outcomes` ne suffisait pas (cas réel *LRBA* du preprint).** Sur le variant pathogène *LRBA* `chr4:151014764 C>T` (Extended Data Fig. 5 r2c3), un gain de donneur cryptique fort (`DG +0.47`, `0.03 -> 0.50`) se situe dans un intron géant dont l'accepteur canonique partenaire est à plus de `32.7 kb` : aucune jonction 2D `JG` ne peut donc être scorée pour ce donneur. Or un faible événement secondaire `Boundary-crossing junction` (`JG +0.12`) apparaissait dans `outcomes`. Avec l'ancienne condition `if not outcomes:`, ce `+0.12` suffisait à masquer totalement le signal principal `DG +0.47` !
+
+**La règle 4 corrigée (`fc1c422`).** Toutes les règles 1 à 3 enregistrent chaque site 1D expliqué dans l'ensemble `covered_1d_sites` (`(type, gPos, sign)`). La règle 4 se déclenche désormais dès que `top_1d is not None and top_1d['delta'] >= 0.10 and (not outcomes or not top_1d_covered)`. Elle apporte quatre garanties :
+
+1. **Diagnostic véridique de la cause d'absence de 2D** : (a) si le partenaire canonique attendu (de l'exon rattaché ou de l'intron englobant) sort de la fenêtre `+/-32 768 bp` (`not in_sai2_win(partner_pos)`), elle affiche `(partner canonical acceptor/donor beyond +/-32.7 kb window - 2D junction not assessable)` ; (b) si une perte 2D non canonique `JL` (`0.10 <= delta < 0.25`, rang secondaire) existe sur ce site mais a été filtrée sous `0.25`, elle renvoie vers la table complète (`coupled 2D junction loss below primary outcome threshold - see full SpliceAI2 table`) ; (c) par défaut, `(no coupled Top-3 2D junction delta >= 0.10)`.
+2. **Gestion hors transcrit et intra-insertion** : annote `(outside transcript span ...)` si `top_1d_outside`, `(at/within insertion; exact bp unresolved in TSV)` si `r4_intra_ins`, et enregistre `rule4_exon_idx` pour que l'exon concerné reste toujours dans `local_exons` et `coreRegion`.
+3. **Classement selon `max_2d_delta`** : si le delta 1D dépasse le plus fort `|jDelta|` des conséquences 2D existantes (`top_1d['delta'] > max_2d_delta`, comme `DG +0.47 > JG +0.12` sur *LRBA*), la ligne règle 4 est insérée **en tête de tableau** (`outcomes.insert(0, r4_outcome)`), sinon en fin de tableau.
+4. **Liaison SVG isolée par signe (`rule4_1d_bind`)** : l'identifiant `r4_oid` n'est lié dans `real_site_map` que sur la clé exacte `(type, gPos, sign)` afin de ne jamais contaminer un site de signe opposé à la même position.
 
 ```python
-# MobiDetailsApp/md_utilities.py:4642-4673
-        if not outcomes and top_1d is not None and top_1d['delta'] >= 0.05:
+# MobiDetailsApp/md_utilities.py:4710-4805 (Règle 4 : top_1d >= 0.10 non couvert, diagnostic >32.7 kb et tri max_2d_delta)
+        top_1d_covered = bool(
+            top_1d is not None and (top_1d['type'], top_1d['gPos'], top_1d['sign']) in covered_1d_sites
+        )
+        if top_1d is not None and top_1d['delta'] >= 0.10 and (not outcomes or not top_1d_covered):
             label_map = {
                 'DG': '1D Donor gain:', 'DL': '1D Donor loss:',
                 'AG': '1D Acceptor gain:', 'AL': '1D Acceptor loss:'
             }
-            r4_oid = 'o1' if top_1d['sign'] > 0 else 'l1'
+            if top_1d['sign'] > 0:
+                out_counter += 1
+                r4_oid = 'o{0}'.format(out_counter)
+            else:
+                loss_counter += 1
+                r4_oid = 'l{0}'.format(loss_counter)
             rule4_1d_bind = (top_1d['type'], top_1d['gPos'], top_1d['sign'], r4_oid)
-            r4_ex_note = ''
-            if not (top_1d['sign'] > 0 and is_intra_insertion(top_1d['dist'], top_1d['ref'])):
-                e_idx, e_shift = _find_spliceai2_exon_site(
-                    top_1d['gPos'], tx_exons, strand, tx_start, tx_end, top_1d['type'], abolished_anchors
+...
+            if partner_pos is not None and not in_sai2_win(partner_pos):
+                r4_reason = '(partner canonical {0} beyond +/-32.7 kb window - 2D junction not assessable)'.format(
+                    partner_lbl
                 )
-                if e_idx != -1:
-                    e_num = tx_exons[e_idx]['num']
-                    site_lbl = "5'ss" if top_1d['type'] == 'don' else "3'ss"
-                    if e_shift == 0:
-                        r4_ex_note = ' (Exon {0} canonical {1})'.format(e_num, site_lbl)
-                    else:
-                        r4_ex_note = ' (Exon {0} {1}, {2} bp)'.format(
-                            e_num, site_lbl, _sai2_signed_int(e_shift)
-                        )
-            outcomes.append({
+            elif has_suppressed_jl:
+                r4_reason = '(coupled 2D junction loss below primary outcome threshold - see full SpliceAI2 table)'
+            else:
+                r4_reason = '(no coupled Top-3 2D junction delta >= 0.10)'
+            r4_s_color = get_splice_predictor_color('spliceai2', top_1d['delta'])
+            r4_s_sub = '({0}, {1})'.format(top_1d['short'], _sai2_bp_offset(top_1d['dist']))
+            r4_outcome = {
                 'id': r4_oid,
                 'feat': label_map.get(top_1d['short'], '1D {0}:'.format(top_1d['short'])),
-                'jDelta': '-', 'jColor': None, 'jSub': '',
+                'jDelta': '-', 'jColor': None, 'jSub': '', 'jLines': [],
                 'sDelta': top_1d['sTxt'],
-                'sColor': get_splice_predictor_color('spliceai2', top_1d['delta']),
-                'sSub': '({0}, {1})'.format(top_1d['short'], _sai2_signed_int(top_1d['dist'])),
-                'desc': '{0}:{1}, from {2:.2f} to {3:.2f}{4} (no coupled 2D junction delta >= 0.05)'.format(
-                    chrom, top_1d['gPos'], top_1d['ref'], top_1d['alt'], r4_ex_note
+                'sColor': r4_s_color,
+                'sSub': r4_s_sub,
+                'sLines': [{'delta': top_1d['sTxt'], 'color': r4_s_color, 'sub': r4_s_sub}],
+                'desc': '{0}:{1}, from {2:.2f} to {3:.2f}{4} {5}'.format(
+                    chrom, top_1d['gPos'], top_1d['ref'], top_1d['alt'], r4_ex_note, r4_reason
                 )
-            })
+            }
+            max_2d_delta = 0.0
+            for out_item in outcomes:
+                try:
+                    max_2d_delta = max(max_2d_delta, abs(float(out_item['jDelta'])))
+                except (TypeError, ValueError):
+                    pass
+            if outcomes and top_1d['delta'] > max_2d_delta:
+                outcomes.insert(0, r4_outcome)
+            else:
+                outcomes.append(r4_outcome)
 ```
 
-#### D'où viennent les trois seuils `0.10`, `0.25` et `0.50`
+#### D'où viennent les trois seuils `0.10`, `0.25` et `0.50` et taux de validation GEL (Fig. 4f)
 
-Ces trois niveaux s'appuient directement sur les résultats du preprint SpliceAI2.
-* **Au-dessus de `0.10` (`spliceai2_min`, jaune `#FFA020`)** : c'est là que le signal commence à avoir une réalité biologique mesurable. Dans la cohorte combinée gnomAD, TOPMed et UK Biobank (Fig. 3a-b, p. 15), la déplétion due à la sélection purificatrice commence à augmenter au-delà de `0.10`. Dans l'analyse RNA-seq de Genomics England (Fig. 4f, p. 17), l'intervalle `[0.1, 0.25)` est la première tranche validée.
-* **Au-dessus de `0.25` (`spliceai2_mid`, orange `#FF6020`)** : c'est le seuil d'un impact modéré à fort. Dans la cohorte maladies rares de Genomics England (p. 9, Fig. 4h-i et Extended Data Fig. 5, p. 56-57), c'est **`0.25`** qui a été retenu pour prioriser les variants candidats dans les panels de gènes. Il a permis d'identifier 23 variants rares, dont 17 (environ 74 %) ont été confirmés par RNA-seq sanguin. C'est pour cela que MobiDetails utilise `0.25` pour déclencher les alertes sur le brin opposé et sur les autres transcrits, et pour filtrer les pertes `JL` non canoniques de rang secondaire.
-* **Au-dessus de `0.50` (`spliceai2_max`, rouge `#FF0000`)** : c'est un impact fort. À partir de `0.50`, la déplétion des variants fréquents dans les gènes contraints (`pLI > 0.8`, Fig. 3a-b, p. 15) et le taux de confirmation par RNA-seq (Fig. 4f, p. 17) atteignent les niveaux observés pour les variants des sites canoniques essentiels et pour les variants non-sens.
+Ces trois niveaux s'appuient directement sur les résultats publiés dans le preprint SpliceAI2 (`SpliceAI2/README.md:11-16`, Fig. 3a-b p. 15, Fig. 4f p. 17, 5 435 participants Genomics England avec WGS + RNA-seq sanguin, 41 959 paires variant-gène qualifiées) :
+
+| Tranche de score SpliceAI2 | Usage relatif théorique (`s^3`) | Équivalent indicatif SpliceAI v1.3 | Taux de validation RNA-seq sanguin GEL (Fig. 4f) | Rôle dans MobiDetails |
+|---|---|---|---|---|
+| **`0.10 - 0.25`** (jaune `#FFA020`) | `0,1 % - 1,6 %` | `0.2` (haute sensibilité) | **30 - 39 %** (`AG 30,1 %`, `DG 31,2 %`, `AL 36,1 %`, `DL 39,4 %`) | Seuil uniforme d'admission autonome (`>= 0.10`, règles 2, 3, 4) ; début de déplétion sélective (Fig. 3a-b) |
+| **`0.25 - 0.50`** (orange `#FF6020`) | `1,6 % - 12,5 %` | `0.5` (équilibre précision/rappel) | **51 - 55 %** (`AL 51,1 %`, `AG 51,5 %`, `DL 53,9 %`, `DG 55,3 %`) | Seuil des alertes brin opposé / autres `NM_` et des pertes `JL` non canoniques secondaires ; `17/23` (`73,9 %`) des variants rares GEL priorisés à `> 0.25` sont confirmés en RNA-seq |
+| **`0.50 - 0.80`** (rouge `#FF0000`) | `12,5 % - 51,2 %` | `0.8` (haute précision) | **59 - 74 %** (`AL 59,4 %`, `AG 62,8 %`, `DG 72,9 %`, `DL 73,6 %`) | Impact fort ; déplétion comparable aux pertes de sites canoniques essentiels dans les gènes contraints (`pLI > 0.8`) |
+| **`>= 0.80`** (rouge `#FF0000`) | `>= 51,2 %` | `> 0.8` | **77 - 89 %** (`AL 77,4 %`, `DL 81,4 %`, `AG 85,7 %`, `DG 88,6 %` ; ligne de référence *Essential splice loss* = **77,1 %**) | Impact quasi systématique ; atteint ou dépasse la validation observée sur les variants canoniques `±1/±2` |
 
 ![Fenêtre prédite de 65 536 bp, contexte de 196 608 bp et paliers de score SpliceAI2](img/spliceai2/plate_rule4_window.svg)
 
-*Figure 3.4f - Articulation entre le contexte lu par SpliceAI2 (`196 608 bp`), la fenêtre effectivement prédite (`65 536 bp`, `±32 768 bp`, qui explique l'absence de `JG` dans la règle 3 sur les introns géants et le repli 1D de la règle 4) et les trois paliers de couleur `0.10 / 0.25 / 0.50` issus du preprint (dont `17/23` variants rares GEL priorisés à `>= 0.25` confirmés par RNA-seq sanguin).*
+*Figure 3.4f - Articulation entre le contexte lu par SpliceAI2 (`196 608 bp`), la fenêtre effectivement prédite (`65 536 bp`, `±32 768 bp`, qui explique l'absence de `JG` dans la règle 3 sur les introns géants et le repli 1D de la règle 4 dès `>= 0.10`) et les trois paliers de couleur `0.10 / 0.25 / 0.50` issus du preprint (avec `17/23` variants rares GEL priorisés à `> 0.25` confirmés par RNA-seq sanguin).*
 
 ### 3.5 Deux alertes : un gène sur le brin opposé, ou un autre transcrit `NM_` du même gène
 
@@ -1500,7 +1290,7 @@ flowchart TD
         T_SIG["_build_sai2_tx_anchors() : signatures (c3, c5) invariantes aux UTR (+ sites canoniques abolis par isoforme)"]
         T_TRIG_A["Déclencheur (a) >= 0.25 (2D ou 1D hors intra-insertion) : site canonique propre à NM_alt absent de NM_curr"]
         T_TRIG_B["Déclencheurs (b1-b4) >= 0.25 (2D JG/JL signés) : (b1) exon sauté propre ; (b2) décalage 5'ss/3'ss sur exon propre ; (b3) jonction canonique propre ; (b4) jonction canonique sur exon de géométrie (c3, c5) différente"]
-        T_DEDUP["Déduplication geom_sig = (matched_site_sigs, affected_exon_sigs) - priorité : MANE Select > MANE Plus Clinical > MD canonical > RefSeq Select > version NM desc > en base > max_delta (max 5)"]
+        T_DEDUP["Déduplication geom_sig et priorité MANE (max 5) -> si inDb : lien direct ; sinon : bouton 1-clic 'Annotate on NM_...' -> POST /spliceai2_create_alt_tx (CSRF, VV /auth_all)"]
     end
 
     IN --> A_GATE
@@ -1635,7 +1425,7 @@ def _load_spliceai2_genes_index(tsv_path):
     }
 ```
 
-#### Un autre transcrit `NM_` du même gène (`md_utilities.py:4984-5364`, `api.py:634` et `1716-1764`)
+#### Un autre transcrit `NM_` du même gène (`md_utilities.py:5120-5502`, `api.py:634` et `1716-1764`)
 
 Comparer naïvement toutes les isoformes d'un gène produirait énormément de bruit : la plupart des transcrits RefSeq ne diffèrent que par la longueur de leurs UTR, ou par des exons éloignés que le variant ne touche pas. La fonction `find_spliceai2_alt_transcripts` ne garde que les cas qui apportent vraiment une information, en quatre temps.
 
@@ -1644,16 +1434,17 @@ Comparer naïvement toutes les isoformes d'un gène produirait énormément de b
 **2. Comparer les exons par leurs sites d'épissage canoniques, pas par leurs bornes (`_build_sai2_tx_anchors`).** Chaque exon est résumé par sa paire de sites d'épissage canoniques `(c3, c5)`. Les UTR n'interviennent pas dans cette signature : `NM_000245.3` et `NM_000245.4` sur l'exon 14 de *MET*, qui ne diffèrent que par leurs UTR, ne déclenchent rien (`[]`). En revanche, un exon cassette, une borne d'épissage alternative, ou un exon terminal `(c3, None)` qui devient interne `(c3, c5)` sur une autre isoforme (comme l'exon 21 de *USH2A*) sont immédiatement repérés.
 
 **3. Les cinq situations qui déclenchent l'alerte sur un autre `NM_`.** Seuls les signaux forts sont examinés (`delta >= 0.25`, le seuil `spliceai2_mid`), en vérifiant le sens de l'effet (`jxn['sign'] > 0` pour un gain) et en prenant aussi en compte les gains 1D d'au moins `0.25` (`strong_1d_sites`). L'alerte se déclenche dans l'une de ces cinq situations :
-* **Le variant touche un site canonique de l'autre transcrit.** Une extrémité de jonction 2D, ou un site 1D fort (`DL`/`AL`, mais aussi les gains `DG`/`AG` d'au moins `0.25`, hors gains à l'intérieur d'une insertion), ne correspond à aucune borne canonique du `NM_` affiché mais tombe exactement sur une borne canonique de l'autre `NM_`. Cela couvre aussi les variants situés hors d'une isoforme courte, ou qui activent un site canonique alternatif sans jonction 2D d'au moins `0.25`.
-* **Un exon sauté n'existe que sur l'autre transcrit.** Le saut concerne au moins un exon dont la signature `(c3, c5)` est absente du `NM_` affiché (par exemple l'exon 10 de *MET*, `+54 bp`). Le test `jxn['sign'] > 0` permet de distinguer un saut qui apparaît (`Exon 2 skipping...`) d'un saut qui disparaît (`Loss of Exon 2 skipping (JL -0.45)`).
-* **Une borne d'exon se déplace sur un exon propre à l'autre transcrit.** Un site cryptique ou décalé (`d_shift` ou `a_shift`) touche un exon dont la signature `(c3, c5)` diffère. Le libellé commence par `'Loss of '` si la jonction est perdue (`jxn['sign'] < 0`).
-* **La jonction est canonique sur l'autre transcrit, mais pas sur celui qui est affiché.** Le libellé est `Canonical loss...` pour une perte (`sign < 0`) et `Canonical junction...` pour un gain.
-* **La jonction canonique touche un exon voisin dont la géométrie diffère.** Une jonction canonique entre exons voisins de l'autre `NM_` (`>= 0.25`) implique un exon dont la signature `(c3, c5)` n'est pas la même (par exemple l'exon 21 de *USH2A*, terminal sur un transcrit et interne sur l'autre).
 
-**4. Un seul représentant par géométrie, en privilégiant MANE (`md_utilities.py:5297-5364`).** Quand plusieurs transcrits présentent exactement la même géométrie d'impact (`geom_sig = (matched_site_sigs, affected_exon_sigs)`), un seul est affiché. L'ordre de préférence est `MANE Select > MANE Plus Clinical > MD canonical > RefSeq Select > version NM décroissante > déjà en base > max_delta`, et l'alerte ne montre jamais plus de 5 transcrits.
+* **Le variant touche un site canonique de l'autre transcrit (déclencheur `a`).** Une extrémité de jonction 2D, ou un site 1D fort (`DL`/`AL`, mais aussi les gains `DG`/`AG` d'au moins `0.25`, hors gains au niveau d'une insertion), ne correspond à aucune borne canonique du `NM_` affiché mais tombe exactement sur une borne canonique de l'autre `NM_`. Cela couvre aussi les variants situés hors d'une isoforme courte, ou qui activent un site canonique alternatif sans jonction 2D d'au moins `0.25`.
+* **Un exon sauté n'existe que sur l'autre transcrit (déclencheur `b1`).** Le saut concerne au moins un exon dont la signature `(c3, c5)` est absente du `NM_` affiché (par exemple l'exon 10 de *MET*, `+54 bp`). Le test `jxn['sign'] > 0` permet de distinguer un saut qui apparaît (`Exon 2 skipping...`) d'un saut qui disparaît (`Loss of Exon 2 skipping (JL -0.45)`).
+* **Une borne d'exon se déplace sur un exon propre à l'autre transcrit (déclencheur `b2`).** Un site cryptique ou décalé (`d_shift` ou `a_shift`) touche un exon dont la signature `(c3, c5)` diffère. Le libellé commence par `'Loss of '` si la jonction est perdue (`jxn['sign'] < 0`).
+* **La jonction est canonique sur l'autre transcrit, mais pas sur celui qui est affiché (déclencheur `b3`).** Le libellé est `Canonical loss...` pour une perte (`sign < 0`) et `Canonical junction...` pour un gain.
+* **La jonction canonique touche un exon voisin dont la géométrie diffère (déclencheur `b4`).** Une jonction canonique entre exons voisins de l'autre `NM_` (`>= 0.25`) implique un exon dont la signature `(c3, c5)` n'est pas la même (par exemple l'exon 10 de *MET* sur `7-116759490-G-A`, ou l'exon 21 de *USH2A*, terminal sur un transcrit et interne sur l'autre).
+
+**4. Un seul représentant par géométrie, en privilégiant MANE (`md_utilities.py:5433-5502`).** Quand plusieurs transcrits présentent exactement la même géométrie d'impact (`geom_sig = (matched_site_sigs, affected_exon_sigs)`), un seul est affiché. L'ordre de préférence est `MANE Select > MANE Plus Clinical > MD canonical > RefSeq Select > version NM décroissante > déjà en base > max_delta`, et l'alerte ne montre jamais plus de 5 transcrits.
 
 ```python
-# MobiDetailsApp/md_utilities.py:4984-5025 (_build_sai2_tx_anchors)
+# MobiDetailsApp/md_utilities.py:5120-5161 (_build_sai2_tx_anchors)
 def _build_sai2_tx_anchors(vv_tx_info, strand):
     # build STAR 1-based closed intron anchors (c5 donor, c3 acceptor) and UTR-invariant (c3, c5) exon signatures
     raw_exons = sorted(vv_tx_info['exons'], key=lambda ex: ex['num'])
@@ -1699,94 +1490,7 @@ def _build_sai2_tx_anchors(vv_tx_info, strand):
 ```
 
 ```python
-# MobiDetailsApp/md_utilities.py:5077-5084, 5145-5193 et 5269-5292 (sens de l'effet jxn['sign'] et gains 1D >= 0.25)
-    strong_1d_sites = [
-        site for site in active_1d
-        if site['delta'] >= threshold and not (
-            site['sign'] > 0 and is_intra_insertion(site['dist'], site['ref'])
-        )
-    ]
-    if not strong_jxns and not strong_1d_sites:
-        return []
-...
-                    if jxn['sign'] > 0:
-                        ev_desc = '{0} skipping (-{1} bp, {2}; {3} {4})'.format(
-                            skip_label, skip_bp, short_phase(skip_bp), jxn['short'], jxn['sTxt']
-                        )
-                    else:
-                        ev_desc = 'Loss of {0} skipping ({1} {2})'.format(
-                            skip_label, jxn['short'], jxn['sTxt']
-                        )
-                    events.append((
-                        jxn['delta'], 2,
-                        'b1_{0}_{1}'.format(skipped_exons[0]['num'], skipped_exons[-1]['num']),
-                        ev_desc
-                    ))
-
-            # Trigger (b2): cryptic/shifted exon boundary on an exon with distinct (c3, c5) geometry
-            if d_idx != -1 and d_shift:
-                d_ex = alt_a['exons'][d_idx]
-                if (d_ex['c3'], d_ex['c5']) not in curr['exon_sigs']:
-                    j_had_b_event = True
-                    if jxn['delta'] > max_delta:
-                        max_delta = jxn['delta']
-                    affected_exon_sigs.add(('shift_don', d_ex['c3'], d_ex['c5']))
-                    b2_don_prefix = '' if jxn['sign'] > 0 else 'Loss of '
-                    ev_desc = "{0}Exon {1} 5'ss shift ({2} bp, {3}; {4} {5})".format(
-                        b2_don_prefix, d_ex['num'], _sai2_signed_int(d_shift),
-                        short_phase(d_shift), jxn['short'], jxn['sTxt']
-                    )
-                    events.append((
-                        jxn['delta'], 2,
-                        'b2_don_{0}_{1}'.format(d_ex['num'], d_shift),
-                        ev_desc
-                    ))
-            if a_idx != -1 and a_shift:
-                a_ex = alt_a['exons'][a_idx]
-                if (a_ex['c3'], a_ex['c5']) not in curr['exon_sigs']:
-                    j_had_b_event = True
-                    if jxn['delta'] > max_delta:
-                        max_delta = jxn['delta']
-                    affected_exon_sigs.add(('shift_acc', a_ex['c3'], a_ex['c5']))
-                    b2_acc_prefix = '' if jxn['sign'] > 0 else 'Loss of '
-                    ev_desc = "{0}Exon {1} 3'ss shift ({2} bp, {3}; {4} {5})".format(
-                        b2_acc_prefix, a_ex['num'], _sai2_signed_int(a_shift),
-                        short_phase(a_shift), jxn['short'], jxn['sTxt']
-                    )
-                    events.append((
-                        jxn['delta'], 2,
-                        'b2_acc_{0}_{1}'.format(a_ex['num'], a_shift),
-                        ev_desc
-                    ))
-...
-        # Trigger (a) on strong 1D site changes (DL / AL / DG / AG)
-        for site in strong_1d_sites:
-            if site['type'] == 'don' and \
-                    site['gPos'] not in curr['donors'] and \
-                    site['gPos'] in alt_a['donors']:
-                alt_ex = alt_a['donors'][site['gPos']]
-                matched_site_sigs.add(('don', site['gPos'], alt_ex['c3'], alt_ex['c5']))
-                if site['delta'] > max_delta:
-                    max_delta = site['delta']
-                ev_desc = "Matches canonical Exon {0} 5'ss ({1} {2})".format(
-                    alt_ex['num'], site['short'], site['sTxt']
-                )
-                events.append((site['delta'], 1, 'a1d_don_{0}'.format(alt_ex['num']), ev_desc))
-            elif site['type'] == 'acc' and \
-                    site['gPos'] not in curr['acceptors'] and \
-                    site['gPos'] in alt_a['acceptors']:
-                alt_ex = alt_a['acceptors'][site['gPos']]
-                matched_site_sigs.add(('acc', site['gPos'], alt_ex['c3'], alt_ex['c5']))
-                if site['delta'] > max_delta:
-                    max_delta = site['delta']
-                ev_desc = "Matches canonical Exon {0} 3'ss ({1} {2})".format(
-                    alt_ex['num'], site['short'], site['sTxt']
-                )
-                events.append((site['delta'], 1, 'a1d_acc_{0}'.format(alt_ex['num']), ev_desc))
-```
-
-```python
-# MobiDetailsApp/md_utilities.py:5297-5364 (un représentant par géométrie, priorité MANE)
+# MobiDetailsApp/md_utilities.py:5433-5502 (un représentant par géométrie, priorité MANE)
         # Local genomic geometry signature for deduplicating identical-impact isoforms
         geom_sig = (
             tuple(sorted(matched_site_sigs, key=sig_sort_key)),
@@ -1812,9 +1516,152 @@ def _build_sai2_tx_anchors(vv_tx_info, strand):
     return [pair[1] for pair in ranked[:max_transcripts]]
 ```
 
+#### Création directe en un clic depuis l'alerte jaune (`POST /spliceai2_create_alt_tx`, commit `550d9d7`)
+
+Auparavant, lorsqu'un autre transcrit `NM_` n'était pas encore enregistré en base, l'alerte jaune affichait un simple lien `(Annotate via MD {GENE} page)` qui obligeait l'utilisateur à ouvrir la page du gène, choisir manuellement le transcrit puis convertir la nomenclature `c.` (qui diffère d'un transcrit à l'autre). Pour aligner l'ergonomie sur celle de l'alerte rouge sans toucher à l'API REST publique (`api.py` et `external_data` restent 100 % inchangés), un endpoint dédié protégé par CSRF a été ajouté dans `MobiDetailsApp/ajax.py:3256-3524`, couplé à un bouton bleu `Annotate on {{ alt.refseq }}` dans `variant.html:1399` et à une fonction ES5 `annotate_spliceai2_alt_tx()` dans `md_variant.js:4108-4273` :
+
+1. **Contrôles de sécurité et de validation (`ajax.py:3256-3339`)** :
+    * Protégé nativement par `CSRFProtect` (`ajax.bp`), méthode `POST` uniquement (`GET -> 405`).
+    * Vérifie `md_utilities.get_running_mode() == 'maintenance'` (`503`).
+    * Valide `variant_ghgvs`, `gene_symbol` et `refseq` (`NM_...`) par expressions régulières strictes avec **`re.ASCII`** et **`\Z`** (refuse les chiffres Unicode non ASCII et les retours à la ligne, HTTP `400`).
+    * Vérifie l'existence du chromosome GRCh38 dans `chromosomes` (`hg38`) et vérifie dans `gene` que `(gene_symbol, refseq)` autorise la création (`variant_creation IN ('ok', 'hg19_mapping_default')`).
+2. **Court-circuit en base (`ajax.py:3340-3365`)** : si le variant existe déjà en base sur `(gene_symbol, target_refseq, hg38, g_name, chr)` avec un `feature_id` entier strictement positif (`isinstance(..., int) and not isinstance(..., bool) and existing_id > 0`), l'endpoint renvoie immédiatement son URL `url_for('api.variant', variant_id=existing_id, caller='browser')` (`already_exists: True`) sans appeler VariantValidator.
+3. **Appel VariantValidator `/auth_all` et correspondance stricte de version (`ajax.py:3366-3437`)** :
+    * Copie défensive `vv_header = dict(md_utilities.api_agent)` et récupération du jeton `md_utilities.get_vv_token()` à l'intérieur du bloc `try...except` (aucune mutation du dictionnaire partagé).
+    * Toute réponse HTTP `>= 400`, erreur réseau, JSON invalide, erreur `vv_internal_server_error` ou entrée non-dictionnaire `vv_data[vv_key_var]` renvoie HTTP `502` avant toute interaction avec la création en base.
+    * Recherche exacte de la version RefSeq demandée (`target_key_re = re.compile(r'^{0}:([cn])\.({1})\Z', re.ASCII)`) : aucune substitution silencieuse de version (`NM_001127500.2` ne sera jamais confondu avec `.3`, sinon HTTP `422`).
+4. **Création sûre sans mutation de `g.user` (`ajax.py:3438-3524`)** :
+    * Si l'utilisateur est anonyme (`g.user is None`), résout l'utilisateur MobiDetails par défaut et passe un conteneur léger `type('_UserCtx', (object,), {'user': user_obj})()` à `md_utilities.create_var_vv(..., caller='cli', db=db, g=user_ctx)` afin de ne jamais muter la variable globale `g.user` et d'obtenir un entier `> 0` ou un dictionnaire `{'mobidetails_error': ...}` (jamais du HTML).
+    * Vérifie que `creation_res` est un entier strictement positif (`> 0`, bloquant `0`, `-1` ou `bool`), sinon effectue `db.rollback()` et renvoie une erreur JSON propre (`422` si message `mobidetails_error` non vide et non `None`, sinon `500`). Tout `db.rollback()` et `close_db()` sont garantis par `try...except...finally`.
+5. **Côté navigateur (`md_variant.js:4108-4273`)** : garde anti-double-clic (`btnEl.disabled = true`), spinner inline construit par nœuds DOM natifs (zéro `.html()` sur une chaîne distante, anti-XSS), lecture propre de `#hgvs_strict_genomic_hg38` et `#gene_symbol` (gérant les balises `<em>` imbriquées), contrôle strict des URLs par expressions régulières (`validVariantUrlRe = /^\/api\/variant\/[1-9]\d*\/browser\/?$/`, `validGeneUrlRe`, `validEndpointRe`) avant redirection en un clic via `show_loader(); window.location.assign(data.url)`. En cas d'erreur, le bouton se réactive avec un message rouge échappé et un lien de secours `(Open gene page)`.
+
+```python
+# MobiDetailsApp/ajax.py:3353-3406 (court-circuit DB id > 0 et appel VV /auth_all >= 400 -> 502)
+        res_existing = curs.fetchone()
+        existing_id = res_existing['feature_id'] if res_existing else None
+        if isinstance(existing_id, int) and not isinstance(existing_id, bool) and existing_id > 0:
+            prefix = md_utilities.get_var_beginning(target_refseq) or 'c'
+            return jsonify({
+                'mobidetails_id': existing_id,
+                'url': url_for('api.variant', variant_id=existing_id, caller='browser'),
+                'label': '{0}({1}):{2}.{3}'.format(
+                    target_refseq, gene_symbol, prefix, res_existing['c_name']
+                ),
+                'already_exists': True
+            })
+...
+        try:
+            vv_header['Authorization'] = 'Bearer {0}'.format(md_utilities.get_vv_token())
+            vv_resp = http.request(
+                'GET',
+                vv_url,
+                headers=vv_header,
+                timeout=urllib3.Timeout(connect=10, read=120)
+            )
+            vv_data = json.loads(vv_resp.data.decode('utf-8'))
+        except Exception:
+            return jsonify({
+                'mobidetails_error': 'VariantValidator did not return a valid response for {0}. Please retry later.'.format(
+                    variant_ghgvs
+                )
+            }), 502
+        if not isinstance(vv_data, dict):
+            return jsonify({
+                'mobidetails_error': 'VariantValidator returned an unexpected response for {0}.'.format(
+                    variant_ghgvs
+                )
+            }), 502
+        vv_error = md_utilities.vv_internal_server_error('cli', vv_data, variant_ghgvs)
+        if vv_error != 'vv_ok':
+            return jsonify(vv_error), 502
+        vv_status = getattr(vv_resp, 'status', 200)
+        if vv_status >= 400:
+            return jsonify({
+                'mobidetails_error': 'VariantValidator returned HTTP {0} for {1}. Please retry later.'.format(
+                    vv_status, variant_ghgvs
+                )
+            }), 502
+```
+
 ![Rendu W3.CSS réel des bandeaux d'alerte brin opposé et autres transcrits NM_](img/spliceai2/ui_alerts_antisense_and_alt_nm.png)
 
-*Figure 3.5 - Rendu W3.CSS réel des deux bandeaux d'alerte (seuil `>= 0.25`, sans `danger()` ni désactivation de l'auto-échappement Jinja2), produit directement à partir des sorties de `build_spliceai2_antisense_info()` et `find_spliceai2_alt_transcripts()` sur les cas de tests unitaires `tests/test_md_utilities.py:1998-2261` (d'où proviennent les scores affichés `0.78`, `0.42`, `0.62` et `0.88`) : en haut, `#spliceai2_antisense_alert` dans ses deux modes (*MUTYH*/*TOE1* déjà présent dans `otherIds` avec badge `MD canonical`, puis repli sur `protein_coding_genes.tsv` affichant `ENSG00000132773` et le pseudo-VCF GRCh38 prêt à copier) ; en bas, `#spliceai2_alt_tx_alert` pour `NM_001127500.3(MET)` (exon 10 `+54 bp`, badge `MANE Plus Clinical`) et `NM_206933.4(USH2A)` (exon 21, badges `MD canonical` et `MANE Select`, et bouton bleu `Annotate canonical`).*
+*Figure 3.5 - Rendu W3.CSS réel des deux bandeaux d'alerte (seuil `>= 0.25`, sans `danger()` ni désactivation de l'auto-échappement Jinja2), produit directement à partir des sorties de `build_spliceai2_antisense_info()` et `find_spliceai2_alt_transcripts()` : en haut, `#spliceai2_antisense_alert` sur les variants réels MUTYH/TOE1 `1-45340305-G-A` (lien direct vers `NM_025077.4(TOE1):c.52+1G>A` déjà présent dans `otherIds`, badge `MD canonical`) et `1-45340305-G-C` (repli sur `protein_coding_genes.tsv` affichant `ENSG00000132773` et le pseudo-VCF GRCh38) ; en bas, `#spliceai2_alt_tx_alert` pour le cas réel MET `7-116759337-T-A` (`NM_001127500.3`, exon 10 `+54 bp`, doté du nouveau bouton bleu direct `Annotate on NM_001127500.3`) et pour USH2A (`NM_206933.4`, badges `MD canonical` et `MANE Select`, bouton `Annotate canonical`).*
+
+#### Variants réels testés pour les alertes rouges et jaunes (et cas clinique *MET* exons 13 et 14)
+
+Les deux tableaux ci-dessous consignent les variants réels testés sur `mddev` et couverts par les tests unitaires (`tests/test_md_utilities.py:3531-3778`).
+
+**1. Variants d'alerte rouge (brin opposé `>= 0.25`, locus chevauchant *MUTYH* `(-)` / *TOE1* `(+)`):**
+
+| Variant GRCh38 | Score brin `+` (*TOE1*) | Score brin `-` (*MUTYH*) | Comportement observé dans MobiDetails et explication |
+|---|---|---|---|
+| `1-45340837-G-T` | **`0.83`** | `0.01` | **Aucune alerte rouge (comportement attendu).** La position `45340837` se trouve `532 bp` en amont de `MUTYH:c.-51` (dans l'emprise GENCODE étendue de *MUTYH*, d'où la ligne `-` à `0.01` dans le TSV, mais hors des transcrits RefSeq `NM_` de *MUTYH*). MobiDetails redirige donc directement sur `NM_025077.4(TOE1):c.53-236G>T` (`+`, `0.83`), où le brin opposé `-` vaut `0.01 < 0.25`. |
+| `1-45340305-G-A` | **`0.80`** | `0.01` | **Alerte rouge confirmée (cas de démonstration principal).** Chevauche les deux gènes : sur `NM_012222.3(MUTYH):c.-51C>T` (`0.01`), l'alerte rouge signale le brin `+` (`0.80`) avec lien direct 1-clic vers `NM_025077.4(TOE1):c.52+1G>A` (`[MD canonical]`). En ouvrant *TOE1*, la fiche montre la perte canonique `-0.80` + l'allongement `+50 bp` (`+0.47`) et l'alerte disparaît (`- = 0.01 < 0.25`). |
+| `1-45340305-G-C` | **`0.80`** | `0.01` | **Alerte rouge (Mode 1 ou Mode 2).** Si *MUTYH* `c.-51C>G` est créé seul en base, le Mode 2 affiche `ENSG00000132773` et le pseudo-VCF `1-45340305-G-C`. *Note pratique* : si le variant existe déjà en base sur *MUTYH*, coller le pseudo-VCF brut dans la recherche redirige vers la fiche *MUTYH* existante (`api_create_vcf_str`) ; utiliser `NC_000001.11:g.45340305G>C;TOE1` permet de créer directement la fiche *TOE1* (`api_variant_g_create`). |
+| `1-45340305-G-T` | **`0.80`** | `0.01` | Même position donneur canonique `+1` de *TOE1* / `5' UTR` de *MUTYH* : alerte rouge sur *MUTYH* (`+ = 0.80`), silence sur *TOE1* (`- = 0.01`). |
+| `1-45340306-T-G` | **`0.79`** | `0.01` | Position `+2` du site donneur de l'exon 1 de *TOE1* / `5' UTR` de *MUTYH* : alerte rouge sur *MUTYH* (`+ = 0.79`), silence sur *TOE1* (`- = 0.01`). |
+
+**2. Variants d'alerte jaune (autre `NM_` `>= 0.25`) et cas clinique *MET* exons 13 et 14:**
+
+| Variant GRCh38 (*MET*, brin `+`) | Score résumé TSV | Transcrit affiché (`NM_000245.4`) | Comportement de l'alerte jaune (`#spliceai2_alt_tx_alert`) |
+|---|---|---|---|
+| `7-116759337-T-A` | `0.57` (`AG -1`) | `c.2265-54T>A` (`Cryptic 3'ss Exon 10, +54 bp`, `JG +0.59`, `AG +0.57`) | **Alerte jaune confirmée (<code>max &#124;Δ&#124; = 0.59</code>) -> `NM_001127500.3`** : `Canonical junction Exon 9->10 (JG +0.59); Matches canonical Exon 10 3'ss (AG +0.57)` (déclencheurs `a` + `b3`). Le bouton bleu `Annotate on NM_001127500.3` crée et ouvre directement `NM_001127500.3(MET):c.2265T>A` en un clic. |
+| `7-116759490-G-A` | `0.85` (`DL +1`) | `c.2364G>A` (dernière base de l'exon 10 ; `AL 0.83 -> 0.03`, `DL 0.92 -> 0.07`) | **Alerte jaune confirmée (<code>max &#124;Δ&#124; = 0.82</code>) -> `NM_001127500.3`** : `Canonical Exon 10->11 loss affecting alternative Exon 10 (JL -0.82); Loss of Exon 10 3'ss shift (-54 bp, in-frame; JL -0.81)` (déclencheurs `b4` + `b2`). C'est également ce variant qui a motivé la règle A du cercle creux d'abolition 1D sur `AL 0.83 -> 0.03` ([Section 5.2](#52-dessiner-les-arcs--courbes-de-bézier-épaisseur-couleurs-et-cercle-dabolition-1d-render_spliceai2_sashimi-resolve_corner_anchor)). |
+| `7-116771989-G-A/C/T` *(dernier nt exon 14)* et `7-116771654` *(dernier nt exon 13)* | Fort (`DL` + saut ex. 14) | `NM_000245.4:c.3028G>A` (`p.Asp1010Asn`) | **Alerte jaune volontairement silencieuse (`[]`), par construction.** Voir explication détaillée ci-dessous. |
+
+**Pourquoi le piège clinique du dernier nucléotide de l'exon 14 de *MET* (`chr7:116771989 G>A/C/T`) ne lève pas d'alerte jaune :**
+Le dernier nucléotide de l'exon 14 de *MET* (`chr7:116771989`) est le premier point chaud de saut de l'exon 14 dans le cancer bronchique non à petites cellules (~24,6 % des cas). Il cumule deux pièges connus en génétique somatique :
+
+1. **Un piège « faux-sens masquant un défaut d'épissage »** : les annotateurs ADN classent `c.3028G>A/C/T` comme variant faux-sens (`p.Asp1010Asn/His/Tyr`), souvent toléré par les prédicteurs protéiques, alors qu'il détruit le site donneur `5'ss` et provoque un saut d'exon 14 actionnable. Comme SpliceAI2 travaille directement sur la séquence génomique, MobiDetails prédit fortement la perte donneur et le saut d'exon 14.
+2. **Un piège de numérotation entre transcrits RefSeq (`+54 nt / +18 aa`)** : par rapport à `NM_000245.4` (MANE Select, `c.3028G>A`, `p.Asp1010Asn`, « exon codant 13 » dans ClinVar car l'exon 1 est 5' UTR), l'isoforme `NM_001127500.3` porte 54 bases de plus sur l'exon 10, ce qui décale cette même base génomique en **`c.3082G>A` (`p.Asp1028Asn`)** tandis que le codon 1010 de `NM_001127500.3` correspond au polymorphisme bénin interne **`p.T1010I` (`c.3029C>T`)** au milieu de l'exon 14 ! De son côté, `NM_001324402.2` numérote l'exon 14 comme **exon 13 sur 20 (`c.1738G>A`)**, et l'isoforme soluble tronquée `NM_001324401.3` s'arrête en amont dans l'intron 12 (`chr7:116769909`) sans jamais atteindre les exons 13 ou 14. Si un opérateur saisit par erreur `c.3028G>A` sur `NM_001127500.3`, il tombe 54 bp à l'intérieur de l'exon 14 (`chr7:116771935`), où aucune prédiction d'épissage n'apparaît. En revanche, pour le vrai variant génomique `chr7:116771989` (ou `chr7:116771654` en fin d'exon 13), les trois isoformes couvrant ce locus (`NM_000245.4`, `NM_001127500.3`, `NM_001324402.2`) partagent **exactement les mêmes coordonnées génomiques `(c3, c5)`** sur les exons 13, 14 et 15 : `find_spliceai2_alt_transcripts` reste donc volontairement silencieuse (`[]`) pour éviter tout bruit redondant.
+
+---
+
+### 3.6 Limites structurelles : TSV précalculé Top-3 face au modèle complet et au décodage de Viterbi (`decode_topk_tx`)
+
+MobiDetails exploite les fichiers TSV précalculés publiés par Illumina (`illumina-ai/SpliceAI2-data`). Pour interpréter correctement les résultats en routine (et comprendre les deux avertissements ajoutés dans `Show More...`), il est essentiel de distinguer ce que calcule le modèle complet SpliceAI2 de ce qui subsiste dans les 84 colonnes du TSV.
+
+#### Ce que calcule le modèle complet (`SpliceAI2/spliceai2/{model,utils}.py`, Methods p. 20-26)
+
+1. **Fenêtre et matrice 2D complète :** chaque modèle de l'ensemble (2 réseaux de 20 blocs `MetaFormer`, `13,22 M` de paramètres chacun) lit **`196 608 bp`** de séquence sens (`14 x 196 608`) et prédit les scores 1D donneur/accepteur (`u^0.33`) sur les **`65 536 bp` centraux (`+/-32 768 bp`)**. Le modèle sélectionne ensuite les **`1 024` sites candidats** de plus forte probabilité `max(prob_ss_ref, prob_ss_alt)` le long du brin sens et calcule par attention croisée RoPE la matrice triangulaire supérieure complète **`1 024 x 1 024`** des jonctions 2D (`model.py:256-262`).
+2. **Décodage d'isoformes complètes par programmation dynamique de Viterbi (`decode_topk_tx`, `SpliceAI2/spliceai2/utils.py:4-35`, Methods p. 22-25) :** dans le modèle complet, les scores 1D et la matrice 2D sont combinés sur le graphe orienté acyclique (DAG) des `N = 1 024` sites candidats. Chaque arête intronique `(i, j)` porte le poids `w_ij = logit(donor_i) + logit(junction_ij) + logit(acceptor_j)`, tandis que les transitions consécutives `(node, node + 1)` modélisent la continuation d'exon avec un poids `pass_score = 0` (`out_tx[nodes[:-1], nodes[1:]] = np.maximum(pass_score, ...)`). Une récurrence avant de type Viterbi (`beta_{j+1} = max(beta_j, max_{i < j}(beta_i + w_{i, j+1}))`, généralisée aux `k` meilleurs chemins via `np.argsort(score)[-k:]` en complexité `O(k * N^2)`), suivie d'un backtracking, reconstruit des transcrits entiers cohérents (`0` intronique, `1` exonique) sur les `65 536 bp`. Entraîné conjointement sur 330 échantillons RNA-seq longs lectures ENCODE (189 humains, 141 souris ; fonction de partition exacte `log Z`, poids de perte `1e-5`), ce module porte la reconstruction exacte de l'isoforme majoritaire sur les chromosomes tenus hors entraînement (chr21-22, `n = 352` gènes) de **77 %** (1D seul) et **78 %** (2D sans longs lectures) à **82 %** (Fig. 1c, p. 11).
+
+#### Quatre limites structurelles des TSV précalculés Top-3 dans MobiDetails
+
+| # | Limite structurelle du TSV précalculé (84 colonnes) | Mécanisme sous-jacent | Conséquence pratique et garde-fou MobiDetails |
+|---|---|---|---|
+| **1** | **Troncature Top-3 (`84` cols vs Top-10 `260` cols dans `score.py` vs matrice `1 024 x 1 024`)** | `VariantAnnotator` calcule par défaut `k = 10` (`model.py:206`), mais les TSV publiés ne conservent que les **3 plus forts deltas** par catégorie (`DG/DL/AG/AL/JG/JL`) et suppriment les lignes nulles. | Dans un locus complexe (pseudo-exon dont la 2e jonction arrive en rang `>= 4`, ou saut multi-exons accompagné de plusieurs pertes), certains arcs secondaires sont absents du TSV. MobiDetails l'indique explicitement (`unmeasured: True` en pointillés gris sans faux score, mention `Top-3` dans les diagnostics et dans `Show More...`). |
+| **2** | **Fenêtre centrale de `+/-32 768 bp` et introns géants (`> 32,7 kb`)** | Les prédictions 1D et les `1 024` sites de la matrice 2D sont strictement bornés à `65 536 bp` autour du variant. | Si l'exon partenaire d'un site activé ou aboli se trouve à plus de `32,7 kb`, aucune jonction 2D `JG`/`JL` ne peut être scorée (cas réel ***LRBA* `chr4:151014764 C>T`**). Le correctif `fc1c422` (règle 4) remonte le site 1D dominant avec le diagnostic explicite `partner canonical acceptor/donor beyond +/-32.7 kb window - 2D junction not assessable`. |
+| **3** | **Absence de canal direct pour la rétention d'intron** | SpliceAI2 est entraîné sur les jonctions épissées `SJ.out.tab` de STAR : un intron entièrement retenu ne crée aucune jonction épissée `JG`. | La rétention d'intron se traduit uniquement de manière indirecte par une perte canonique `JL` et/ou `DL`/`AL` sans gain `JG` compensateur fort (cas réel ***LAT* `chr16:28990022 G>T`** : `DL -0.53`, `JL -0.42`, saut mineur `JG +0.20`). La règle 3 et `Show More...` rappellent explicitement cette limite. |
+| **4** | **Deltas marginaux non normalisés, absence de phasage multi-jonctions et indels privées absentes** | Le TSV livre des deltas marginaux indépendants, sans probabilités normalisées d'isoformes `p(T) = exp(s(T)) / Z` issues de `decode_topk_tx`, et n'inclut que ~150 M d'indels connues. | La somme des deltas gagnés peut dépasser `1,0` (ex. *MET* `c.3028+1G>A` : `+0.56 + 0.42 + 0.27 = 1.25`), deux événements distants ne sont pas phasés en un même transcrit complet à partir du TSV seul, et une indel privée absente ne peut pas être inférée sans le serveur CPU envisagé en [Section 8](#8-pour-la-suite--un-serveur-pour-calculer-spliceai2-à-la-volée-sur-les-indels-absentes-les-2-modèles-hugging-face). |
+
+---
+
+### 3.7 Validation empirique sur les 17 variants GEL RNA-seq du preprint (17/17 concordants)
+
+Pour vérifier nos règles d'interprétation sur des cas pathogènes indépendants validés biologiquement, nous avons rejoué sur `mddev` l'ensemble des **17 variants rares Genomics England confirmés par RNA-seq sanguin** présentés dans la Figure 4h-i et l'Extended Data Fig. 5 du preprint (`preprint_17_benchmark_after_corrections.tsv`, chaque patient étant comparé à 20 témoins poolés). Après les corrections `cb9004c`, `aac918b` et `fc1c422`, **17 variants sur 17 (100 %)** produisent une interprétation concordante avec le RNA-seq publié :
+
+| Cas (Figure, phénotype) | Variant GRCh38 & `NM_` MANE | Preprint & RNA-seq publié (patient vs 20 témoins) | Résumé TSV & conséquences MobiDetails (après `fc1c422`) | Verdict & enseignement clé |
+|---|---|---|---|---|
+| **1. Fig. 4h** (Dystrophie bâtonnets-cônes) | *PEX1* `chr7:92509423 A>C`, `NM_000466.3` `(-)` | `0.35` Donor loss ; Ctrl 60,9 % (alt 39,1 %) -> Pat 35,3 % (alt 64,7 %) | **TSV `0.40`** (`AL -0.40`, `DL -0.35`). Exon 9 skipping `+0.30 (0.46->0.76)`, 1D `-0.40 (AL, -11 bp)` / `-0.35 (DL, -95 bp)`, `-83 bp`, **basal WT skipping**, frameshift ; pertes Ex8->9 `-0.49`, Ex9->10 `-0.39`. `altScale: Ex9=0.250`. | **Concordant.** `basal WT skipping` reflète les 39,1 % de saut témoin ; `cb9004c` lie `AL` et `DL` causaux. |
+| **2. Fig. 4i** (Néphropathie kystique) | *PKD1* `chr16:2115031 A>T`, `NM_001009944.3` `(-)` | `0.34` Donor gain cryptic ; Ctrl 0,3 % -> Pat 32,3 % (WT 67,7 %) | **TSV `0.34`** (`DG +0.34`). Cryptic exon (Ex10-11) `+0.34` / `+0.23`, 1D `+0.34 (DG, +3 bp)` / `+0.20 (AG, +120 bp)`, `+116 bp` frameshift ; Cryptic 3'ss Ex11 `+199 bp` (`+0.22`) ; perte Ex10->11 `-0.22`. `altScale: aucun`. | **Concordant.** Règle 1 reconstruit le pseudo-exon `+116 bp` complet (donneur + accepteur de Fig. 4i). |
+| **3. Ext. Fig. 5 r1c1** (Myopathie congénitale) | *SELENON* `chr1:25806184 G>A`, `NM_020451.3` `(+)` | `0.27` Donor gain cryptic ; Ctrl WT 99,9 % -> Pat cryptique 1,4 % | **TSV `0.27`** (`DG +0.27`). Cryptic exon (Ex4-5) `+0.25` / `+0.21`, 1D `+0.27 (DG, -2 bp)` / `+0.19 (AG, -131 bp)`, `+128 bp` frameshift. `altScale: aucun`. | **Concordant.** Score exact `0.27` ; illustre `u^0.33` (`0.27^3 ≈ 2,0 %` face aux 1,4 % observés). |
+| **4. Ext. Fig. 5 r1c2** (Vitréorétinopathie exsudative) | *WDPCP* `chr2:63492541 G>C`, `NM_015910.7` `(-)` | `0.34` Donor gain cryptic ; Ctrl 0,4 % -> Pat cryptique 4,7 % | **TSV `0.37`** (`AG +0.37`, `DG +0.34`). Cryptic exon (Ex2-3) `+0.31` / `+0.28`, 1D `+0.37 (AG, +71 bp)` / `+0.34 (DG, +4 bp)`, `+66 bp` in-frame (`check PTC`). `altScale: aucun`. | **Concordant.** Papier cite `DG 0.34` ; TSV retient `AG 0.37` couplé dans le pseudo-exon `+66 bp`. |
+| **5. Ext. Fig. 5 r1c3** (CAKUT) | *KYNU* `chr2:142881339 G>T`, `NM_003937.3` `(+)` | `0.30` Acceptor gain ; Ctrl 7,2 % -> Pat 56,2 % (WT 43,8 %) | **TSV `0.34`** (`DG +0.34`, `AG +0.30`). Cryptic exon (Ex1-2) `+0.29` / `+0.26`, 1D `+0.34 (DG, +92 bp)` / `+0.30 (AG, +5 bp)`, `+86 bp` frameshift ; perte Ex1->2 `-0.28`. `altScale: aucun`. | **Concordant.** Papier cite `AG 0.30` ; le `DG +0.34` aval ferme le pseudo-exon `+86 bp`. |
+| **6. Ext. Fig. 5 r2c1** (Néphropathie kystique) | *TTC21B* `chr2:165888477 G>C`, `NM_024753.5` `(-)` | `0.92` Acceptor gain (*de novo* AG) ; Ctrl WT 100 % -> Pat gagné 48,6 % | **TSV `0.92`** (`AG +0.92`). Cryptic 3'ss (Ex25, `+2 bp`) `+0.89 (0.00->0.90)`, 1D `+0.92 (AG, 0 bp)`, frameshift ; perte Ex24->25 `-0.76 (AL -0.81)`. `altScale: aucun`. | **Concordant.** Correspondance exacte (`0.92`), extension nette `+2 bp`. |
+| **7. Ext. Fig. 5 r2c2** (Myopathies distales) | *PNKD* `chr2:218341631 G>C`, `NM_015488.5` `(+)` | `0.51` Donor loss ; Ctrl WT 100 % -> Pat saut 30,8 % | **TSV `0.51`** (`DL -0.51`). Exons 5-6 skipping `+0.50` (`-152 bp`, frameshift) ; Exon 6 skipping `+0.44` (`-93 bp`, in-frame) ; Cryptic 5'ss Ex6 `+17 bp` (`+0.27`) ; pertes Ex6->7 `-0.45`, Ex5->6 `-0.17`. `altScale: Ex5=0.590, Ex6=0.382`. | **Concordant.** Score exact (`0.51`) ; capture saut double, saut simple et 5'ss cryptique. |
+| **8. Ext. Fig. 5 r2c3** (Déficit immunitaire primitif) | *LRBA* `chr4:151014764 C>T`, `NM_001364905.1` `(-)` | `0.48` Donor gain cryptic ; Ctrl WT 98,3 % -> Pat cryptique 6,2 % | **TSV `0.47`** (`DG +0.47`). **1D Donor gain** `+0.47 (DG, -2 bp)` `0.03->0.50` (Ex2 5'ss, -336 bp, *partner canonical acceptor beyond +/-32.7 kb window - 2D junction not assessable*) ; Boundary-crossing `+0.12`. `altScale: aucun`. | **Concordant (`fc1c422`).** Intron géant `> 32,7 kb` : règle 4 place `DG +0.47` en tête devant `+0.12`. |
+| **9. Ext. Fig. 5 r3c1** (Télangiectasie hémorragique) | *ENG* `chr9:127819676 C>T`, `NM_001114753.3` `(-)` | `0.41` Acceptor loss ; Ctrl WT 100 % -> Pat saut 37,5 % | **TSV `0.63`** (`DL -0.63`, `AL -0.41`). Exon 10 skipping `+0.54`, 1D `-0.63 (DL, -55 bp)` / `-0.41 (AL, -15 bp)`, `-39 bp` in-frame ; Cryptic 3'ss Ex10 `+14 bp` (`+0.26`) ; pertes Ex10->11 `-0.46`, Ex9->10 `-0.43`. `altScale: Ex10=0.250`. | **Concordant.** Papier cite `AL 0.41` local ; l'effondrement d'exon entraîne aussi `DL -0.63`. |
+| **10. Ext. Fig. 5 r3c2** (Dystrophie bâtonnets-cônes) | *ARL3* `chr10:102689892 C>T`, `NM_004311.4` `(-)` | `0.91` Donor loss ; Ctrl WT 99,3 % -> Pat saut 32,4 % | **TSV `0.91`** (`DL -0.91`). Exon 4 skipping `+0.63` (`-51 bp`, in-frame) ; Cryptic 5'ss Ex4 `-5 bp` (`+0.50`, frameshift) ; Exons 4-5 skipping `+0.14` ; pertes Ex4->5 `-0.87`, Ex3->4 `-0.37`. `altScale: Ex4=0.250, Ex5=0.868`. | **Concordant.** Score exact (`0.91`). |
+| **11. Ext. Fig. 5 r3c3** (Déficit immunitaire primitif) | *LAT* `chr16:28990022 G>T`, `NM_001014987.2` `(+)` | `0.53` Donor loss ; Ctrl WT 99,9 % -> Pat WT 94,8 % (rétention d'intron) | **TSV `0.53`** (`DL -0.53`). Exon 11 skipping `+0.20`, 1D `-0.53 (DL, -2 bp)`, `-87 bp` in-frame ; perte canonique Ex11->12 `-0.42`, 1D `-0.53 (DL, -2 bp)` / `-0.32 (AL, +166 bp)`. `altScale: Ex11=0.250`. | **Concordant (limite IR).** `DL 0.53` exact + perte canonique `-0.42` (pas de canal IR direct). |
+| **12. Ext. Fig. 5 r4c1** (Déficit immunitaire primitif) | *CARMIL2* `chr16:67648888 T>G`, `NM_001013838.3` `(+)` | `0.63` Acceptor gain (*de novo* AG) ; Ctrl WT 100 % -> Pat gagné 30,4 % | **TSV `0.63`** (`AG +0.63`). Cryptic 3'ss (Ex17, `+4 bp`) `+0.71`, 1D `+0.63 (AG, 0 bp)`, frameshift ; perte canonique Ex16->17 `-0.63 (AL -0.52)`. `altScale: aucun`. | **Concordant.** Score exact (`0.63`). |
+| **13. Ext. Fig. 5 r4c2** (Anémies congénitales) | *CARMIL2* `chr16:67650047 A>C`, `NM_001013838.3` `(+)` | `0.55` Donor loss ; Ctrl WT 99,5 % -> Pat saut 68,2 % | **TSV `0.68`** (`AL -0.68`, `DL -0.55`). Exon 22 skipping `+0.32 (0.45->0.77)`, 1D `-0.68 (AL, +1 bp)` / `-0.55 (DL, +104 bp)`, `-102 bp`, **basal WT skipping**, in-frame ; Ex22-23 skipping `+0.10` ; pertes Ex21->22 `-0.70`, Ex22->23 `-0.62`. `altScale: Ex22=0.250`. | **Concordant.** Papier cite `DL 0.55` aval ; variant à `AL +1` (`-0.68`), 2 pertes 1D liées. |
+| **14. Ext. Fig. 5 r4c3** (Syndrome de Silver-Russell) | *P4HB* `chr17:81847078 T>C`, `NM_000918.4` `(-)` | `0.64` Acceptor gain cryptic ; Ctrl WT 99,7 % -> Pat cryptiques 10,8 % + 2,4 % | **TSV `0.76`** (`AL -0.76`, `AG +0.64`). Cryptic 3'ss (Ex6, `+5 bp`) `+0.55 (AG +0.59)` frameshift ; Cryptic 3'ss (Ex6, `+12 bp`) `+0.53 (AG +0.64)` in-frame ; Cryptic 3'ss (Ex6, `-60 bp`) `+0.30` ; perte Ex5->6 `-0.72 (AL -0.76)`. `altScale: aucun`. | **Concordant.** Capture les deux extensions 3'ss validées (`+5 bp` et `+12 bp`). |
+| **15. Ext. Fig. 5 r5c1** (Dystrophie musculaire des ceintures) | *SMCHD1* `chr18:2694694 G>A`, `NM_015295.3` `(+)` | `0.77` Donor loss ; Ctrl WT 99,7 % -> Pat saut 18,6 % | **TSV `0.77`** (`DL -0.77`). Exon 8 skipping `+0.74`, 1D `-0.77 (DL, 0 bp)` / `-0.65 (AL, -168 bp)`, `-167 bp` frameshift ; Ex6-8 skipping `+0.12` ; pertes Ex8->9 `-0.84`, Ex7->8 `-0.81`. `altScale: Ex8=0.250`. | **Concordant.** Score exact (`0.77`) ; `AL 0.70->0.04` reçoit le cercle creux (règle A, `9b4fa7a`). |
+| **16. Ext. Fig. 5 r5c2** (Maladies mitochondriales) | *VMAC* `chr19:5905083 T>C`, `NM_001017921.4` `(+)` | `0.34` Donor gain cryptic ; Ctrl cryptique 21,4 % -> Pat 55,4 % | **TSV `0.80`** (`DL -0.80`, `DG +0.34`). Cryptic 5'ss (Ex1, `+39 bp`) `+0.19 (0.50->0.70)`, 1D `+0.34 (DG, +38 bp)`, **basal WT usage**, in-frame (`check PTC`) ; Boundary-crossing `+0.12` ; Dual cryptic `+0.10` ; perte Ex1->2 `-0.67 (DL -0.80)`. `altScale: aucun`. | **Concordant.** `basal WT usage` (`ref=0.50`) reflète les 21,4 % témoins ; papier cite `DG 0.34`. |
+| **17. Ext. Fig. 5 r5c3** (Dystrophie bâtonnets-cônes) | *TUBGCP6* `chr22:50219068 C>T`, `NM_020461.4` `(-)` | `0.63` Donor gain cryptic ; Ctrl WT 100 % -> Pat cryptique 13,3 % | **TSV `0.80`** (`DL -0.80`, `DG +0.63`). Cryptic 5'ss (Ex20, `+18 bp`) `+0.49`, 1D `+0.63 (DG, -19 bp)`, in-frame (`check PTC`) ; perte canonique Ex20->21 `-0.74 (DL -0.80)`. `altScale: aucun`. | **Concordant.** Papier cite `DG 0.63`, TSV `DL 0.80` ; extension nette `+18 bp` (13,3 %). |
+
+**Nuance sur les scores (`9/17` identiques au résumé TSV, `8/17` libellés par type d'effet dans le papier) :** sur 9 des 17 variants (à `0.01` d'arrondi près sur *LRBA* `0.48` vs `0.47`), le score affiché sur la figure du preprint est identique au `summary_score` (colonne 83) du TSV. Sur les 8 autres (*PEX1*, *WDPCP*, *KYNU*, *ENG*, *CARMIL2* pos `67650047`, *P4HB*, *VMAC*, *TUBGCP6*), le preprint annote la figure avec le score de l'effet spécifique illustré sur le Sashimi (par exemple `DG 0.34` sur *VMAC* ou `AL 0.41` sur *ENG*), alors que la colonne 83 du TSV vaut `max(DG_0, DL_0, AG_0, AL_0)` (par exemple `DL 0.80` sur *VMAC* ou `DL 0.63` sur *ENG*). Dans chacun de ces 8 cas, le score exact du preprint apparaît tel quel dans `#spliceai2_outcomes_table` et `#spliceai2_full_table`.
 
 ---
 
@@ -1826,25 +1673,27 @@ Les résultats sont répartis sur quatre emplacements. Le but est que le génét
 
 | Emplacement dans l'interface | Données sources | Ce qui est affiché | Pourquoi |
 |---|---|---|---|
-| `#splicing_table` (`variant.html:1308-1320`) | `external_data...spliceai2Summary`, `internal_data...spliceai2SummaryColor`, `spliceai2Top1D` | Le score global en couleur et le site 1D dominant (`DL, +0`), ou le message `noMatch.spliceai2` | SpliceAI2 prend simplement sa place dans le tableau habituel des prédicteurs (`dbscSNV`, `SpliceAI`, `AbSplice`). Une vérification dans `md_variant.js:1676` empêche de masquer `#splicing_table` quand une ligne SpliceAI2 est présente |
-| `#spliceai2_outcomes_table` (`variant.html:1357-1379`) | `spliceai2Visual.outcomes` | 4 colonnes (`34% / 20% / 16% / 30%`) : la conséquence, le delta 2D (`from WT to MT`), le site 1D associé, puis la description avec l'effet sur le cadre en **`<strong>`** | C'est la vue d'interprétation principale. Elle est reprise dans le PDF par `convert_dt` (`md_variant.js:1703-1725, 1994-1996`), avec les seuils de couleur propres à SpliceAI2 |
-| `#spliceai2_full_table` (`variant.html:1430-1445, 1577-1603`) | `spliceai2Visual.full6` | Les 3 meilleurs résultats bruts des 6 catégories (`DG`, `DL`, `AG`, `AL`, `JG`, `JL`), masqués par défaut (`Toggle full SpliceAI2 results`) | Toutes les valeurs des 84 colonnes restent accessibles sans alourdir la fiche. À l'ouverture, `toggle_spliceai2_detailed()` appelle `columns.adjust().responsive.recalc()` (`md_variant.js:2330-2337`) |
-| `plotData` -> `#sai2_svg` (`variant.html:1604-1650`) | `spliceai2Visual.plotData` | `chrom`, `pos`, `ref`, `alt`, `strand`, `cName`, `coreRegion`, `autoRegion`, `fullRegion`, `exons`, `outcomes` (`optLabel`), `altJxns`, `refJxns`, `sites1D` | Un paquet de données minimal qui se suffit à lui-même. Les exons forment une suite continue (`local_exons`), et `coreRegion`/`autoRegion` encadrent toutes les jonctions actives et les exons voisins. Si `summary == 0.0` et qu'aucune jonction n'est prédite, `zeroDefault` remplace le SVG par un simple bandeau `info(...)` |
+| `#splicing_table` (`variant.html:1308-1320`) | `external_data...spliceai2Summary`, `internal_data...spliceai2SummaryColor`, `spliceai2Top1D` | Le score global en couleur et le site 1D dominant (`DL, +0`), ou le message `noMatch.spliceai2` | SpliceAI2 prend sa place dans le tableau habituel des prédicteurs (`dbscSNV`, `SpliceAI`, `AbSplice`). Une vérification dans `md_variant.js:1676` empêche de masquer `#splicing_table` quand une ligne SpliceAI2 est présente |
+| `#spliceai2_outcomes_table` (`variant.html:1357-1379`) | `spliceai2Visual.outcomes` (`jLines`, `sLines`) | 4 colonnes (`31% / 23% / 16% / 30%`) : la conséquence, les deltas 2D empilés en `.sai2-cell-line` (`from WT to MT`, 2 lignes `ExM->PE` / `PE->ExN` pour un pseudo-exon), les 1 ou 2 sites 1D associés empilés en `.sai2-cell-line` (`Δ (TYPE, ±N bp)`), puis la description et la phase en **`<strong>`** | C'est la vue d'interprétation principale (zéro identifiant interne `o1`/`o2` à l'écran). Elle est reprise à l'identique en multi-lignes dans le PDF par `convert_dt` (`md_variant.js:1687-1745, 2012-2014`) |
+| `#spliceai2_full_table` (`variant.html:1430-1445, 1577-1603`) | `spliceai2Visual.full6` | Les 3 meilleurs résultats bruts des 6 catégories (`DG`, `DL`, `AG`, `AL`, `JG`, `JL`), sous-titrés `WT to MT cube-root score in [0-1]`, masqués par défaut (`Toggle full SpliceAI2 results`) | Toutes les valeurs des 84 colonnes restent accessibles sans alourdir la fiche. À l'ouverture, `toggle_spliceai2_detailed()` appelle `columns.adjust().responsive.recalc()` (`md_variant.js:2351-2358`) |
+| `plotData` -> `#sai2_svg` (`variant.html:1604-1652`) | `spliceai2Visual.plotData` | `chrom`, `pos`, `ref`, `alt`, `strand`, `cName`, `coreRegion`, `autoRegion`, `fullRegion`, `exons` (`altScale`), `outcomes` (`optLabel`), `altJxns`, `refJxns`, `sites1D` + panneau dépliable `Show More...` (`u^0.33`, taux GEL Fig. 4f, règle A du cercle 1D, limites Top-3 et rétention d'intron) | Un paquet de données autonome. Les exons forment une suite continue (`local_exons`), et `coreRegion`/`autoRegion` encadrent toutes les jonctions actives et les exons voisins. Si `summary == 0.0` sans jonction prédite, `zeroDefault` remplace le SVG par un bandeau `info(...)` |
 
 ![Table complète #spliceai2_full_table dépliée et menus Display et Scale sur MET:c.3028+1G>A](img/spliceai2/ui_met_ex14_full6_and_selectors.png)
 
-*Figure 4.1 - Détail des contrôles dépliés sur `NM_000245.4(MET):c.3028+1G>A` : après clic sur `Toggle full SpliceAI2 results`, la table `#spliceai2_full_table` expose les 18 créneaux (6 catégories `DG`, `DL`, `AG`, `AL`, `JG`, `JL` × Top-3) issus des 84 colonnes du TSV ; dessous, l'aperçu déplié des 6 choix du menu déroulant `Display:` (construits avec `optLabel` et le delta) et des 2 modes du sélecteur `Scale:` (`Compressed View` et `True Genomic Scale`).*
+*Figure 4.1 - Détail des contrôles dépliés sur `NM_000245.4(MET):c.3028+1G>A` : après clic sur `Toggle full SpliceAI2 results`, la table `#spliceai2_full_table` expose les 18 créneaux (`WT to MT cube-root score in [0-1]`) issus des 84 colonnes du TSV ; dessous, l'aperçu déplié des 6 choix du menu déroulant `Display:` (construits avec `optLabel` et le delta) et des 2 modes du sélecteur `Scale:` (`Compressed View` et `True Genomic Scale`).*
 
-### 4.2 Ce que le SVG s'interdit d'inventer (`md_utilities.py:4616-4981`)
+### 4.2 Ce que le SVG s'interdit d'inventer (`md_utilities.py:4687-5118`)
 
 1. **Pas de score fictif (`unmeasured: True`).** Pour donner du contexte, le SVG montre les jonctions canoniques RefSeq de la zone affichée, même si elles ne figurent pas parmi les trois meilleures `JG`/`JL` du TSV. Celles-là portent `score: None, unmeasured: True` : elles sont tracées en pointillés gris (`#94a3b8`), sans aucun chiffre, et jamais avec un faux `0.95`. Sur la piste 1D, les bornes canoniques non mesurées sont marquées de la même façon et n'apparaissent que comme une petite encoche grise sous `0.0`.
-2. **L'arc fantôme d'une jonction disparue (`lostGhost: True`).** Quand une perte canonique fait tomber la jonction sous `alt < 0.02`, elle est représentée par un arc à `score: 0.0` marqué `lostGhost: True`. Cet arc n'apparaît qu'au survol, ou quand on sélectionne l'événement `l1`, `l2`... correspondant, avec un cercle vide à `0.0` sur la piste 1D. Les pertes non canoniques (par exemple `Exon 1->Exon 3`) ou non annotées retenues dans les conséquences ont, elles aussi, leurs arcs `refJxns` et `altJxns` (gris ardoise `#64748b` si `alt >= 0.02`, arc fantôme sinon). Leurs extrémités sont reliées dans `site_oids`, ce qui évite un graphique vide quand on filtre sur ces pertes.
-3. **Ne rétrécir que les exons réellement touchés (`altScale`).** Seuls les exons effectivement sautés (`skipDeltas`), ou qui perdent leurs deux jonctions voisines (`delta >= 0.10`), sont dessinés moins hauts. La hauteur `altScale` est calculée directement à partir des rapports de scores du TSV, entre `0.25` et `1.0`. Les exons voisins qui servent d'ancrage restent à `1.0` et la clé `altScale` n'est pas envoyée pour eux.
-4. **Une suite d'exons continue et un cadrage qui montre tout l'événement.** La zone à montrer (`outcome_coords`) inclut le variant `[var_start, var_end]`, **toutes** les jonctions actives qui ont un `oid` (même si l'un des côtés d'un pseudo-exon est sous `0.10`, comme le `+0.09` de *MET* `c.-15+3300A>G`), les pertes `jxn_losses` qui ont un `oid`, les pseudo-exons (`pseudo_exons`) et le site retenu par la règle 4 (`rule4_1d_bind`). Les listes `enclosing_indices` et `neighbor_req` garantissent que les deux exons qui encadrent ou portent le variant sont toujours inclus, même séparés par un intron de plus de `45 kb`, sur le brin `+` comme sur le brin `-`. On découpe ensuite une tranche continue d'exons, sans trou, avec `local_exons = tx_exons[min_req:max_req + 1]`. Le paquet expose `coreRegion` (les bornes exactes, sans marge) et `autoRegion` (avec une marge `pad_bp = max(450, 6 %)`). Enfin, la liste interne `oids` des boîtes fusionnées est retirée avant l'envoi au navigateur, qui ne reçoit que la chaîne `'oid'` séparée par des virgules.
+2. **L'arc fantôme d'une jonction disparue (`lostGhost: True`).** Quand une perte canonique fait tomber la jonction sous `alt < 0.02`, elle est représentée par un arc à `score: 0.0` marqué `lostGhost: True`. Cet arc n'apparaît qu'au survol, ou quand on sélectionne l'événement correspondant, avec un cercle vide à `0.0` sur la piste 1D. Les pertes non canoniques ou non annotées retenues dans les conséquences ont, elles aussi, leurs arcs `refJxns` et `altJxns` (`#64748b` si `alt >= 0.02`, arc fantôme sinon) et leurs extrémités reliées dans `site_oids`.
+3. **Ne rétrécir que les exons réellement touchés, en usage linéaire estimé (`altScale`, commit `cb9004c`).** Seuls les exons effectivement sautés (`skipDeltas`), ou qui perdent leurs deux jonctions voisines (`delta >= 0.10`), sont dessinés moins hauts. Comme les scores du TSV sont en racine cubique `u^(1/3)`, le rapport `(max(alt, maxGain) / ref)` sous-estimait la chute visuelle d'usage ; l'élévation au cube **`(max(alt, maxGain) / ref) ** 3`** annule le facteur de normalisation `max_gene_count` et estime directement la fraction linéaire conservée de l'exon (bornée entre `0.25` et `1.0`), uniquement lorsque `ref >= 0.30` (afin d'éviter une instabilité sur de faibles dénominateurs). L'ancien repli heuristique `1.0 - sum(skipDeltas)` a été supprimé : en l'absence de `JL` canonique avec `ref >= 0.30`, la hauteur reste à `1.0`. Sur `MET:c.3028+1G>A`, l'exon 14 passe ainsi de `0.77` à **`0.457`** (`(0.67 / 0.87)^3`), avec une infobulle explicative au survol dans le SVG (`Exon 14 (chr7:116,771,849-116,771,989, 141 bp) - reduced ALT height (estimated linear retention from TSV junction scores, not RNA-seq coverage)`, `md_variant.js:3230-3239`).
+4. **Une suite d'exons continue et un cadrage qui montre tout l'événement.** La zone à montrer (`outcome_coords`) inclut le variant `[var_start, var_end]`, **toutes** les jonctions actives qui ont un `oid`, les pertes `jxn_losses` qui ont un `oid`, les pseudo-exons (`pseudo_exons`), l'exon de la règle 4 (`rule4_exon_idx`) et le site retenu par la règle 4 (`rule4_1d_bind`). Les listes `enclosing_indices` et `neighbor_req` garantissent que les deux exons qui encadrent ou portent le variant sont toujours inclus, même séparés par un intron de plus de `45 kb`, sur le brin `+` comme sur le brin `-`. On découpe ensuite une tranche continue `local_exons = tx_exons[min_req:max_req + 1]`, et on expose `coreRegion` et `autoRegion`.
 5. **Des libellés courts (`optLabel`).** Ce sont de petits résumés générés automatiquement pour le menu `Display:`, par exemple `Exon 14 skipping (-141 bp, in-frame)`.
 
 ```python
-# MobiDetailsApp/md_utilities.py:4618-4637 (calcul de altScale), 4787-4818 (jonctions non mesurées et arcs des pertes non canoniques retenues)
+# MobiDetailsApp/md_utilities.py:4687-4706 (altScale en usage linéaire estimé, ref >= 0.30)
+        # compute linear-usage ALT exon height scaling ONLY for skipped exons or exons losing both flanking junctions
+        # flanking anchor exons stay at 1.0; cubing cancels max_gene_count on SpliceAI2's u^(1/3) junction scale
         for idx, exon in enumerate(tx_exons):
             in_jl = loss_key_map.get((tx_exons[idx - 1]['c5'], exon['c3'])) if idx > 0 else None
             out_jl = loss_key_map.get((exon['c5'], tx_exons[idx + 1]['c3'])) if idx + 1 < exon_count else None
@@ -1854,105 +1703,90 @@ Les résultats sont répartis sur quatre emplacements. Le but est que le génét
             if not exon['skipDeltas'] and not both_flanks_lost:
                 continue
             side_retentions = []
-            if in_jl and in_jl['ref'] >= 0.05:
-                in_ratio = max(in_jl['alt'], exon['maxInGain']) / in_jl['ref']
+            if in_jl and in_jl['ref'] >= 0.30:
+                in_ratio = (max(in_jl['alt'], exon['maxInGain']) / in_jl['ref']) ** 3
                 side_retentions.append(min(1.0, in_ratio))
-            if out_jl and out_jl['ref'] >= 0.05:
-                out_ratio = max(out_jl['alt'], exon['maxOutGain']) / out_jl['ref']
+            if out_jl and out_jl['ref'] >= 0.30:
+                out_ratio = (max(out_jl['alt'], exon['maxOutGain']) / out_jl['ref']) ** 3
                 side_retentions.append(min(1.0, out_ratio))
             if side_retentions:
-                raw_scale = max(side_retentions)
-            else:
-                raw_scale = 1.0 - sum(exon['skipDeltas'])
-            exon['altScale'] = round(max(0.25, min(1.0, raw_scale)), 3)
-...
-            elif not already_gained:
-                ref_jxns.append({
-                    'd': donor_canon, 'a': acceptor_canon, 'score': None, 'oid': '',
-                    'unmeasured': True, 'desc': 'Annotated RefSeq junction ({0})'.format(canon_label)
-                })
-                alt_jxns.append({
-                    'd': donor_canon, 'a': acceptor_canon, 'score': None, 'oid': '',
-                    'unmeasured': True, 'desc': 'Annotated RefSeq junction ({0})'.format(canon_label)
-                })
-
-    # emit WT + residual/ghost arcs for retained non-canonical or unannotated losses so SVG filtering never blanks
-    for jl in jxn_losses:
-        loss_id = jl.get('oid')
-        if loss_id and loss_id not in emitted_loss_oids:
-            loss_desc = jl.get('shortDesc', 'Junction')
-            ref_jxns.append({
-                'd': jl['dPos'], 'a': jl['aPos'], 'score': jl['ref'], 'oid': loss_id,
-                'tPref': 0.58, 'desc': 'WT {0}'.format(loss_desc)
-            })
-            if jl['alt'] >= 0.02:
-                alt_jxns.append({
-                    'd': jl['dPos'], 'a': jl['aPos'], 'score': jl['alt'], 'ref': jl['ref'],
-                    'delta': -jl['delta'], 'oid': loss_id, 'col': '#64748b',
-                    'tPref': 0.58, 'desc': loss_desc
-                })
-            else:
-                alt_jxns.append({
-                    'd': jl['dPos'], 'a': jl['aPos'], 'score': 0.0, 'ref': jl['ref'],
-                    'delta': -jl['delta'], 'oid': loss_id, 'col': '#94a3b8',
-                    'lostGhost': True, 'tPref': 0.58, 'desc': loss_desc
-                })
-            emitted_loss_oids.add(loss_id)
+                exon['altScale'] = round(max(0.25, min(1.0, max(side_retentions))), 3)
 ```
 
 ![Filtre Display sur o1 (Exon 14 skipping) dans #sai2_visual_block](img/spliceai2/ui_met_ex14_filter_skip_o1.png)
 
-*Figure 4.2a - Sélection de l'événement `o1` (`Exon 14 skipping (-141 bp, in-frame) [+0.56]`) dans le menu `Display:` : seul l'arc rouge `0.64` (`Exon 13 → Exon 15`) est mis en valeur, l'exon 14 réduit sa hauteur à `altScale = 0.77` calculé directement depuis le TSV, les jonctions RefSeq non mesurées restent en pointillés gris sans score inventé, et la ligne de lecture résume l'événement filtré.*
+*Figure 4.2a - Sélection de l'événement `Exon 14 skipping (-141 bp, in-frame) [+0.56]` dans le menu `Display:` : seul l'arc rouge `0.64` (`Exon 13 → Exon 15`) et les pertes 1D causales (`DL` et `AL`) sont mis en valeur, l'exon 14 réduit sa hauteur à `altScale = 0.457` (`(0.67 / 0.87)^3`), l'intitulé de piste indique `Predicted junction usage (0-1)` et les jonctions RefSeq non mesurées restent en pointillés gris sans score inventé.*
 
 ![Filtre Display sur o2 (troncature -79 bp) avec infobulle interactive #sai2_hover_tip](img/spliceai2/ui_met_ex14_filter_trunc_o2_tooltip.png)
 
-*Figure 4.2b - Sélection de `o2` (`Exon 14 truncation (-79 bp, cryptic 5'ss, frameshift) [+0.42]`) dans `Display:` avec survol actif : la portion retranchée de l'exon 14 (`-79 bp`) est matérialisée en pointillés, l'arc `0.48` se raccorde au site donneur cryptique, et le survol déclenche l'infobulle native `#sai2_hover_tip` affichant les coordonnées génomiques, le passage `from WT to MT` et le delta.*
+*Figure 4.2b - Sélection de `Exon 14 truncation (-79 bp, cryptic 5'ss, frameshift) [+0.42]` dans `Display:` avec survol actif : la portion retranchée de l'exon 14 (`-79 bp`) est matérialisée en pointillés, l'arc `0.48` se raccorde au site donneur cryptique, et le survol déclenche l'infobulle native `#sai2_hover_tip` affichant les coordonnées génomiques, le passage `from WT to MT` et le delta.*
 
 ### 4.3 Sécurité des templates, alertes W3.CSS et export PDF
 
-* **L'auto-échappement Jinja2 reste actif (`variant.html:1217-1256` et `1380-1406`).** La macro existante `danger()` (`macros.html:64-74`) enveloppe son contenu dans `{% autoescape false %}`. Pour ne prendre aucun risque d'injection XSS, les panneaux `#spliceai2_antisense_alert` (`w3-pale-red`) et `#spliceai2_alt_tx_alert` (`w3-sand`) sont donc écrits directement en `<div>` W3.CSS, sans passer par elle.
-* **`hgvs_prefix(refseq)|trim` (`variant.html:1231`, `1388`).** La macro `hgvs_prefix` (`macros.html:422-424`) laisse un retour à la ligne derrière elle. Sans le filtre `|trim`, on obtenait un espace parasite au milieu du nom (`c .3028+1G>A`).
-* **Réutiliser `#annnotation_launcher` sans double clic (`variant.html:1397`).** Quand le transcrit canonique n'existe pas encore dans MobiDetails, le bouton `Annotate canonical` vérifie d'abord que `$('#annnotation_launcher').is(':visible')`. L'identifiant s'écrit bien avec trois `n`, comme dans `variant.html:231`. Le bouton se désactive ensuite pour éviter un double clic, puis la page défile jusqu'à `#result_display`. Le script `md_variant.js` est chargé avec le cache-buster `?20261211f` (`variant.html:22`).
+* **L'auto-échappement Jinja2 reste actif (`variant.html:1217-1256` et `1380-1406`).** La macro existante `danger()` (`macros.html:64-74`) enveloppe son contenu dans `{% autoescape false %}`. Pour ne prendre aucun risque d'injection XSS, les panneaux `#spliceai2_antisense_alert` (`w3-pale-red`) et `#spliceai2_alt_tx_alert` (`w3-sand`) sont écrits directement en `<div>` W3.CSS, sans passer par elle.
+* **`hgvs_prefix(refseq)|trim` (`variant.html:1231`, `1388`).** La macro `hgvs_prefix` (`macros.html:422-424`) laisse un retour à la ligne derrière elle ; le filtre `|trim` supprime l'espace parasite dans la nomenclature (`c.3028+1G>A`).
+* **Cellules multi-lignes `.sai2-cell-line` et export PDF harmonisé (`variant.html:1359-1378`, `md.css:239-244`, `md_variant.js:1687-1745`).** Chaque cellule `2D Junction Δ` et `1D Site Δ` empile ses entrées `jLines` / `sLines` dans des `<div class="sai2-cell-line">` (`line-height: 1.35`, espacement `2px`), séparés par un espace pour conserver un `textContent` lisible. Lors de l'export PDF, `convert_dt()` injecte un `exportOptions.format.body` ciblé uniquement sur `spliceai2_outcomes_table` afin de joindre chaque `.sai2-cell-line` par un retour à la ligne `'\n'` (le tableau PDF reproduit ainsi les 2 lignes d'un pseudo-exon ou des sites 1D sans les recoller en un seul bloc). Le découpage `split(/\s+/)` lit ensuite le premier jeton numérique de la ligne 1 (toujours le plus fort `|Δ|`) pour colorer la cellule selon les seuils SpliceAI2 (`0.1 / 0.25 / 0.5`).
+* **Création directe 1-clic depuis l'alerte jaune (`variant.html:1397-1399`) et cache-buster `?20261213c` (`variant.html:22`).** Si l'isoforme proposée est le transcrit canonique non encore créé, le bouton `Annotate canonical` réutilise `#annnotation_launcher` (avec ses trois `n`) avec garde anti-double-clic. Pour tout autre transcrit `NM_` non présent en base, le bouton bleu `Annotate on {{ alt.refseq }}` appelle `annotate_spliceai2_alt_tx(this)` vers `POST /spliceai2_create_alt_tx`.
 
 ```html
-<!-- MobiDetailsApp/templates/md/variant.html:1380-1406 -->
-{% if internal_data.splicingPredictions.spliceai2AltTranscripts %}
-<div id="spliceai2_alt_tx_alert" class="w3-margin w3-panel w3-sand w3-leftbar w3-display-container">
-	<span class="w3-button w3-ripple w3-display-topright w3-large" onclick="this.parentElement.style.display='none';">X</span>
-	<p><strong>Other <em>{{ external_data.gene.symbol }}</em> RefSeq transcript(s) with distinct strong SpliceAI2 impact (&ge; {{ thresholds.spliceai2_mid }}):</strong></p>
-	<ul style="margin:0 0 8px 0;">
-		{% for alt in internal_data.splicingPredictions.spliceai2AltTranscripts %}
-		<li style="margin-bottom:4px;">
-			{% if alt.inDb %}
-				<a href="{{ url_for('api.variant', variant_id=alt.featureId, caller='browser') }}" onclick="show_loader();">{{ alt.refseq }}(<em>{{ external_data.gene.symbol }}</em>):{{ hgvs_prefix(alt.refseq)|trim }}.{{ alt.cName }}</a>
-			{% else %}
-				<strong>{{ alt.refseq }}</strong>
-			{% endif %}
-			{% if alt.isCanonical %}{{ signal_tag('w3-green', 'MD canonical') }}{% endif %}
-			{% if alt.maneSelect %}{{ signal_tag('w3-green', 'MANE Select') }}{% elif alt.manePlusClinical %}{{ signal_tag('w3-green', 'MANE Plus Clinical') }}{% elif alt.refseqSelect %}{{ signal_tag('w3-green', 'RefSeq Select') }}{% endif %}
-			- max |&Delta;| = <span style="color:{{ alt.color }};font-weight:700;">{{ alt.maxDelta }}</span>: <em>{{ alt.summary }}</em>
-			{% if not alt.inDb %}
-				{% if alt.isCanonical and internal_data.admin.mappedCanonical == alt.refseq %}
-					<button type="button" class="w3-button w3-tiny w3-blue w3-round" style="margin-left:4px;padding:2px 8px;" onclick="if ($('#annnotation_launcher').is(':visible')) { this.disabled = true; $('#annnotation_launcher').trigger('click'); } if ($('#result_display').length) { $('html, body').animate({scrollTop: Math.max(0, $('#result_display').offset().top - 120)}, 300); }">Annotate canonical</button>
-				{% else %}
-					<a href="{{ url_for('md.gene', gene_symbol=external_data.gene.symbol) }}" target="_blank" rel="noopener noreferrer" class="w3-small" style="margin-left:4px;" title="Open {{ external_data.gene.symbol }} gene page to annotate on {{ alt.refseq }}">(Annotate via MD {{ external_data.gene.symbol }} page)</a>
-				{% endif %}
-			{% endif %}
-		</li>
+<!-- MobiDetailsApp/templates/md/variant.html:1359-1406 (table outcomes empilée + alerte jaune 1-clic) -->
+<table class="w3-table w3-centered display compact" style="width:90%;" id="spliceai2_outcomes_table">
+	<thead>
+		<tr>
+			<th class="w3-left-align" width="31%">SpliceAI2 outcomes</th>
+			<th class="w3-left-align" width="23%">2D Junction &Delta;</th>
+			<th class="w3-left-align" width="16%">1D Site &Delta;</th>
+			<th class="w3-left-align" width="30%">Predicted consequence</th>
+		</tr>
+	</thead>
+	<tbody>
+		{% for out in internal_data.splicingPredictions.spliceai2Visual.outcomes %}
+		<tr>
+			<td class="w3-left-align"><a href="{{ urls.spliceai2 }}" target="_blank" title="Visit spliceAI2" rel="noopener noreferrer">spliceAI2</a> {{ out.feat }}</td>
+			<td class="w3-left-align">{% if out.jLines %}{% for item in out.jLines %}<div class="sai2-cell-line"><span style="color:{{ item.color }};">{{ item.delta }}</span>{% if item.sub %} {{ item.sub }}{% endif %}</div>{% if not loop.last %} {% endif %}{% endfor %}{% elif out.jColor %}{{ span_color(out.jDelta, out.jColor) }} {{ out.jSub }}{% else %}<span class="w3-text-grey">-</span>{% endif %}</td>
+			<td class="w3-left-align">{% if out.sLines %}{% for item in out.sLines %}<div class="sai2-cell-line"><span style="color:{{ item.color }};">{{ item.delta }}</span>{% if item.sub %} {{ item.sub }}{% endif %}</div>{% if not loop.last %} {% endif %}{% endfor %}{% elif out.sColor %}{{ span_color(out.sDelta, out.sColor) }} {{ out.sSub }}{% else %}<span class="w3-text-grey">-</span>{% endif %}</td>
+			<td class="w3-left-align"><em class="w3-small">{{ out.desc }}{% if out.phase %} (<strong>{{ out.phase }}</strong>){% endif %}</em></td>
+		</tr>
 		{% endfor %}
-	</ul>
-</div>
+	</tbody>
+</table>
+...
+{% if not alt.inDb %}
+	{% if alt.isCanonical and internal_data.admin.mappedCanonical == alt.refseq %}
+		<button type="button" class="w3-button w3-tiny w3-blue w3-round" style="margin-left:4px;padding:2px 8px;" onclick="if ($('#annnotation_launcher').is(':visible')) { this.disabled = true; $('#annnotation_launcher').trigger('click'); } if ($('#result_display').length) { $('html, body').animate({scrollTop: Math.max(0, $('#result_display').offset().top - 120)}, 300); }">Annotate canonical</button>
+	{% else %}
+		<button type="button" class="w3-button w3-tiny w3-blue w3-round sai2-alt-annotate-btn" style="margin-left:4px;padding:2px 8px;" data-refseq="{{ alt.refseq }}" data-url="{{ url_for('ajax.spliceai2_create_alt_tx') }}" data-csrf="{{ csrf_token() }}" data-gene-url="{{ url_for('md.gene', gene_symbol=external_data.gene.symbol) }}" title="Annotate this variant directly on {{ alt.refseq }}" onclick="annotate_spliceai2_alt_tx(this);">Annotate on {{ alt.refseq }}</button><span class="sai2-alt-status w3-small" style="margin-left:6px;"></span>
+	{% endif %}
 {% endif %}
 ```
 
 ```js
-// MobiDetailsApp/static/javascript/md_variant.js:1703-1725, 1994-1996 (export PDF) et 2330-2337 (ouverture du tableau complet)
-      var row_feat = (data.body[i] && data.body[i][0]) ? String(data.body[i][0]) : '';
-      var is_sai2_row = row_feat.indexOf('spliceAI2') !== -1;
+// MobiDetailsApp/static/javascript/md_variant.js:1687-1743 (export PDF multi-lignes convert_dt)
+  function convert_dt(config, table_id, table_title, table_title_style, doc) {
+    var dt = $('#' + table_id).DataTable();
+    var export_opts = config.exportOptions;
+    if (table_id === 'spliceai2_outcomes_table') {
+      export_opts = $.extend(true, {}, config.exportOptions || {}, {
+        format: {
+          body: function(val, row, col, node) {
+            if (node) {
+              var lines = $(node).find('.sai2-cell-line');
+              if (lines.length > 0) {
+                return $.map(lines, function(el) {
+                  return $.trim($(el).text()).replace(/\s+/g, ' ');
+                }).join('\n');
+              }
+            }
+            return val;
+          }
+        }
+      });
+    }
+    var data = dt.buttons.exportData(export_opts);
 ...
         else if (table_title === 'dbscSNV, SpliceAI and AbSplice' || table_title === 'SpliceAI2 predicted outcomes'){
           // we need to split str to get actual spliceAI values
-          var split_str = d.split(" ");
+          var split_str = String(d).replace(/^\s+/, '').split(/\s+/);
           var re_sai2 = /^[+-]?\d(\.\d+)?$/;
           var re = /^\d\.\d{2}$/;
           var totest = Math.abs(parseFloat(split_str[0]));
@@ -1964,26 +1798,13 @@ Les résultats sont répartis sur quatre emplacements. Le but est que le génét
               else if (totest > 0.1) {color_style = '#FFA020'}
             }
           }
-...
-    if ($.fn.DataTable.isDataTable('#spliceai2_outcomes_table')) {
-      doc = convert_dt(config, "spliceai2_outcomes_table", "SpliceAI2 predicted outcomes", "table_subtitle", doc);
-    }
-...
-function toggle_spliceai2_detailed() {
-  var panel = $('#spliceai2_detailed');
-  panel.toggle();
-  // recalculate DataTables Responsive column widths when revealed from display:none
-  if (panel.is(':visible') && $.fn.DataTable.isDataTable('#spliceai2_full_table')) {
-    $('#spliceai2_full_table').DataTable().columns.adjust().responsive.recalc();
-  }
-}
 ```
 
 ---
 
-## 5. Le visualiseur Sashimi SVG, la piste `A C G T` et les ressources serveur
+## 5. Le visualiseur Sashimi SVG, le cercle d'abolition 1D, la piste `A C G T` et les ressources serveur
 
-Tout le JavaScript propre à SpliceAI2 se trouve dans `MobiDetailsApp/static/javascript/md_variant.js:2156-4077`, chargé avec le cache-buster `?20261211f` depuis `MobiDetailsApp/templates/md/variant.html:22`. Il est écrit en **ES5 strict** : uniquement `var` et `function`, sans `let`, `const`, fonction fléchée `=>` ni template literal. Un test statique le vérifie (`tests/test_spliceai2_acgt_js.js:23-25`). Les dimensions du canevas sont fixées par quelques constantes : `SAI2_VB_W = 980`, `SAI2_VB_H = 386`, `SAI2_EXPORT_H = 400`, `SAI2_CLIP_H = 368`, `SAI2_X_LEFT = 64`, `SAI2_X_RIGHT = 956` et `SAI2_PLOT_W = 892`.
+Tout le JavaScript propre à SpliceAI2 se trouve dans `MobiDetailsApp/static/javascript/md_variant.js:2177-4273`, chargé avec le cache-buster `?20261213c` depuis `MobiDetailsApp/templates/md/variant.html:22`. Il est écrit en **ES5 strict** : uniquement `var` et `function`, sans `let`, `const`, fonction fléchée `=>` ni template literal. Un test statique le vérifie (`tests/test_spliceai2_acgt_js.js:23-25`). Les dimensions du canevas sont fixées par quelques constantes : `SAI2_VB_W = 980`, `SAI2_VB_H = 386`, `SAI2_EXPORT_H = 400`, `SAI2_CLIP_H = 368`, `SAI2_X_LEFT = 64`, `SAI2_X_RIGHT = 956` et `SAI2_PLOT_W = 892`.
 
 ### 5.1 Compresser les introns sans que l'image se déforme pendant le déplacement
 
@@ -1993,7 +1814,7 @@ Si l'on recalculait la compression à partir de la seule zone visible, l'image s
 
 **Comment le reste est compressé.** Les portions d'intron sans événement (`intron_comp`) prennent une largeur `min(bp, base + 40 * log10(max(10, bp)))`, avec `base = 145` quand plus de 8 exons sont affichés, et `200` sinon. L'intérieur des très grands exons (`exon_comp`) prend `min(bp, 220 + 60 * log10(max(10, bp)))`. La largeur croît donc comme un logarithme : un intron de 50 kb ne prend guère plus de place qu'un intron de 5 kb.
 
-**Le cadrage initial et le bouton `Reset` s'adaptent à l'échelle choisie (`get_sai2_auto_range`, `is_auto_view`).** En `Compressed View`, la marge génomique de `autoRegion` serait beaucoup trop large une fois compressée. `get_sai2_auto_range` projette donc `data.coreRegion` dans l'espace d'affichage `u`, puis ajoute une marge proportionnelle, `Math.max(40, (u_hi - u_lo) * 0.05)`, sans sortir de `[0, coord_map.u_total]`. En `True Genomic Scale`, la vue utilise directement `data.autoRegion`. Tant que l'utilisateur n'a ni zoomé ni déplacé la vue (`is_auto_view === true`), changer d'échelle refait le cadrage automatiquement. La moindre interaction manuelle passe `is_auto_view` à `false`, et `Reset` le remet à `true`. C'est ce mécanisme, associé à `coreRegion`, qui garantit par exemple sur `MET:c.-15+3300A>G` que le cadrage initial et `Reset` montrent ensemble l'exon 1, le pseudo-exon et l'exon 2, alors que la jonction `Ex1->PE` n'est qu'à `+0.09`.
+**Le cadrage initial et le bouton `Reset` s'adaptent à l'échelle choisie (`get_sai2_auto_range`, `is_auto_view`).** En `Compressed View`, la marge génomique de `autoRegion` serait beaucoup trop large une fois compressée. `get_sai2_auto_range` projette donc `data.coreRegion` dans l'espace d'affichage `u`, puis ajoute une marge proportionnelle, `Math.max(40, (u_hi - u_lo) * 0.05)`, sans sortir de `[0, coord_map.u_total]`. En `True Genomic Scale`, la vue utilise directement `data.autoRegion`. Tant que l'utilisateur n'a ni zoomé ni déplacé la vue (`is_auto_view === true`), changer d'échelle refait le cadrage automatiquement. La moindre interaction manuelle passe `is_auto_view` à `false`, et `Reset` le remet à `true`. C'est ce mécanisme, associé à `coreRegion`, qui garantit par exemple sur `MET:c.-15+3300A>G` que le cadrage initial et `Reset` montrent ensemble l'exon 1, le pseudo-exon et l'exon 2.
 
 **Les gènes du brin `-` se lisent de gauche à droite en `Compressed View`.** On pose `is_flipped = is_compressed && data.strand === '-'`, et la position affichée devient `map_fn(g) = x_left + x_right - forward_map(g)`. La transcription se lit ainsi de 5' vers 3', de gauche à droite. En `True Genomic Scale`, on garde l'orientation GRCh38 `+`, comme dans un navigateur génomique.
 
@@ -2004,7 +1825,7 @@ Si l'on recalculait la compression à partir de la seule zone visible, l'image s
 *Figure 5.1a - Modèle géométrique du visualiseur `SpliceAI2-visual` : compression logarithmique `u(L)` des grands introns (avec préservation 1:1 autour des exons, sites mesurés et bulle du variant), tracé cubique des arcs et loi non linéaire d'épaisseur de trait `sw(score)`.*
 
 ```js
-// MobiDetailsApp/static/javascript/md_variant.js:2462-2484 et 2531-2549 (build_sai2_coord_map)
+// MobiDetailsApp/static/javascript/md_variant.js:2480-2502 et 2549-2567 (build_sai2_coord_map)
   for (var e_idx = 0; e_idx < exons.length; e_idx++) {
     var exon = exons[e_idx];
     if (exon.end - exon.start <= 400) {
@@ -2041,7 +1862,7 @@ Si l'on recalculait la compression à partir de la seule zone visible, l'image s
 ```
 
 ```js
-// MobiDetailsApp/static/javascript/md_variant.js:2612-2631 (cadrage automatique get_sai2_auto_range)
+// MobiDetailsApp/static/javascript/md_variant.js:2630-2649 (cadrage automatique get_sai2_auto_range)
 function get_sai2_auto_range(data, coord_map, is_comp) {
   if (is_comp && data.coreRegion && data.coreRegion.length === 2) {
     var u_lo = coord_map.g_to_u(data.coreRegion[0]);
@@ -2065,7 +1886,7 @@ function get_sai2_auto_range(data, coord_map, is_comp) {
 ```
 
 ```js
-// MobiDetailsApp/static/javascript/md_variant.js:3009-3037 (build_spliceai2_scale)
+// MobiDetailsApp/static/javascript/md_variant.js:3027-3055 (build_spliceai2_scale)
 function build_spliceai2_scale(state, g_min, g_max, x_left, x_right, is_compressed) {
   var data = state.data;
   var cm = state.coord_map;
@@ -2098,7 +1919,7 @@ function build_spliceai2_scale(state, g_min, g_max, x_left, x_right, is_compress
 ```
 
 ```js
-// MobiDetailsApp/static/javascript/md_variant.js:2773-2801 (déplacement 1:1) et 2905-2919 (zoom ±45 bp)
+// MobiDetailsApp/static/javascript/md_variant.js:2791-2819 (déplacement 1:1) et 2923-2937 (zoom ±45 bp)
     window.addEventListener('mousemove', function(ev) {
       if (!sai2_state || !sai2_state.dragging) {
         return;
@@ -2150,17 +1971,18 @@ function zoom_spliceai2_base() {
 
 *Figure 5.1b - Rendu réel sur un gène du brin `-` (`NM_206933.4(USH2A):c.15520-1G>T`) : en `Compressed View`, l'axe est retourné pour se lire de `5' → 3'` de gauche à droite (`Exon 70` → `Exon 71` → `Exon 72`), mettant en évidence la compétition des accepteurs cryptiques `-13 bp` et `-15 bp` ainsi que le saut combiné `Exon 71 skipping + cryptic 3'ss (-13 bp)`.*
 
-### 5.2 Dessiner les arcs : courbes de Bézier, épaisseur et couleurs (`render_spliceai2_sashimi`, `resolve_corner_anchor`)
+### 5.2 Dessiner les arcs : courbes de Bézier, épaisseur, couleurs et cercle d'abolition 1D (`render_spliceai2_sashimi`, `resolve_corner_anchor`)
 
-**La zone de tracé.** Un `<clipPath id="sai2_plot_clip">` délimite la partie visible (`x=64..956`, `y=18..386`). Toutes les positions d'exons et d'arcs sont calculées sans être rognées, même quand un exon sort de l'écran. Un arc qui part vers un exon hors champ reste ainsi accroché au vrai coin de cet exon, et c'est seulement le dessin final qui est coupé au bord.
+**La zone de tracé et l'intitulé de la piste `Mutant (ALT)`.** Un `<clipPath id="sai2_plot_clip">` délimite la partie visible (`x=64..956`, `y=18..386`). Toutes les positions d'exons et d'arcs sont calculées sans être rognées, même quand un exon sort de l'écran. En haut à droite de la piste `Mutant (ALT)` (`md_variant.js:3180`, commit `cb6f209`), l'intitulé concis **`Predicted junction usage (0-1)`** remplace l'ancienne mention verbeuse *Cube-root scale*, tandis que les explications détaillées de l'échelle `u^0.33` restent dans le panneau `Show More...` (et chaque exon canonique dont la hauteur `altScale < 1.0` porte une infobulle `.sai2-interactive` au format `Exon N (chrom:start-end, L bp) - reduced ALT height (estimated linear retention from TSV junction scores, not RNA-seq coverage)`, `md_variant.js:3230-3239`).
 
-**L'étiquette du variant.** Le nom `cName`, placé au sommet du trait pointillé rouge, utilise la même police que les autres titres du SVG : `font-family="Arial,sans-serif"`, `font-size="9.5"`, `fill="#991b1b"`, sans le gras `700` qui la rendait trop lourde. Sa position horizontale est bornée grâce à `est_half_w` (`x_left + est_half_w .. x_right - 135 - est_half_w`), pour qu'elle ne chevauche jamais l'indication d'orientation `GRCh38 (+ strand)`.
+**L'étiquette du variant.** Le nom `cName`, placé au sommet du trait pointillé rouge, utilise la même police que les autres titres du SVG : `font-family="Arial,sans-serif"`, `font-size="9.5"`, `fill="#991b1b"`, sans gras excessif. Sa position horizontale est bornée grâce à `est_half_w` (`x_left + est_half_w .. x_right - 135 - est_half_w`), pour qu'elle ne chevauche jamais l'indication d'orientation `GRCh38 (+ strand)`.
 
 #### La forme des arcs : des courbes de Bézier cubiques (`sai2_bezier_pt`, `sai2_solve_bezier_t`, `assign_sai2_tiers`)
 
 **Rappel rapide (courbes de Bézier et polynômes de Bernstein).** En dessin vectoriel (SVG), une **courbe de Bézier cubique** permet de tracer un arc lisse entre un point de départ `P0` et un point d'arrivée `P3` en utilisant deux points de contrôle intermédiaires `P1` et `P2` qui attirent la courbe vers le haut et fixent sa pente au départ et à l'arrivée (la courbe ne passe pas par `P1` ni `P2`, ils servent simplement de poignées de courbure). Pour calculer la position exacte d'un point sur l'arc quand on avance de `t = 0` (départ) à `t = 1` (arrivée), on fait une moyenne pondérée des quatre points dont les poids sont donnés par les quatre **polynômes de Bernstein de degré 3** : `B_0(t) = (1-t)^3`, `B_1(t) = 3(1-t)^2*t`, `B_2(t) = 3(1-t)*t^2` et `B_3(t) = t^3`. Ces quatre poids sont toujours positifs et leur somme vaut toujours `1`, ce qui garantit un tracé continu et prévisible : `B(t) = (1-t)^3 P0 + 3(1-t)^2 t P1 + 3(1-t) t^2 P2 + t^3 P3`, calculé directement par `sai2_bezier_pt` avec `u = 1 - t`.
 
 **Où partent et arrivent les arcs (`resolve_corner_anchor`).** `P0 = (px1, y1)` et `P3 = (px2, y2)` sont posés sur le coin supérieur (`yTop`) de la boîte d'exon concernée. La fonction cherche la bonne boîte dans cet ordre :
+
 1. la boîte d'extension qui appartient à cette conséquence précise (`ext_boxes[a].oid.split(',').indexOf(j_oid) !== -1`, à `1 bp` près). Grâce au `split(',')`, une boîte fusionnée dont l'`oid` vaut `'o1,o2'` accroche correctement l'arc `o1` comme l'arc `o2`, sans qu'une extension voisine `o3` ne vienne les capter ;
 2. sinon, une borne d'exon canonique ou de pseudo-exon, à `1 bp` près, puisque les sites d'épissage canoniques en convention STAR sont décalés d'une base hors de l'exon ;
 3. sinon, une autre extension, toujours à `1 bp` près ;
@@ -2179,23 +2001,54 @@ Ce choix simplifie aussi le calcul horizontal. En regroupant les poids de Bernst
 * Pour une jonction mesurée, l'épaisseur vaut `sw_num = 1.3 + 2.6 * Math.pow(Math.max(0.05, score_val), 2.1)`, appliquée au score d'usage : le score `ALT` sur la piste `Mutant (ALT)`, le score `WT` sur la piste `Wild-Type (REF)`. L'exposant `2.1` compense à l'œil la racine cubique du TSV (`usage^(1/3)`), qui tasse les scores élevés, et fait nettement ressortir les jonctions dominantes. Le trait passe ainsi d'environ `1.30 px` (score `0.05`) à environ `1.91 px` (`0.50`), puis `3.90 px` (`1.00`). Chaque arc est doublé d'un `<path>` invisible de `10 px` (`stroke="transparent" stroke-width="10"`) pour qu'il soit facile à survoler à la souris.
 * Les arcs en pointillés (`stroke-dasharray="4,3"`) ont une épaisseur fixe : `1.20 px` avec une opacité de `0.55`, et sans badge chiffré, pour les jonctions RefSeq de contexte (`unmeasured: true`) ; `1.50 px` pour les arcs fantômes (`lostGhost: true`, `alt < 0.02`), qui n'apparaissent qu'au survol ou quand on sélectionne l'événement.
 
-#### Six couleurs, une par type de jonction (`col`, `md_utilities.py:3986, 4142-4145, 4777, 4784, 4809, 4815`, `md_variant.js:3156, 3348`)
+#### Piste `1D Sites (ALT)` : règle A du cercle creux d'abolition (`md_variant.js:3511-3526`, commit `9b4fa7a`)
 
-* **`#c53030`** (rouge brique) : le gain de jonction **principal**, `o1` (un gain d'au moins `0.10` traité par la règle 2, ou un pseudo-exon de la règle 1) ;
-* **`#0f766e`** (sarcelle) : les gains **secondaires** (`o2`, `o3`... quand il y a plusieurs effets), ou un gain faible (`0.05 <= delta < 0.10`) ;
+Sur la piste `1D Sites (ALT)` (`s_height = 42 px`), un site fortement aboli comme l'accepteur canonique de l'exon 10 de *MET* sur `7-116759490-G-A` (`AL`: `WT = 0.83 -> ALT = 0.03`), l'accepteur de l'exon 2 de *MET* sur `c.-14-17T>A` (`AL`: `0.66 -> 0.04`) ou celui de *SMCHD1* (`AL`: `0.70 -> 0.04`) ne dessinait auparavant qu'une barre pleine minuscule de `1,26` à `1,68 px` (inférieure à sa propre largeur de trait de `2,2 px`), quasi invisible au pied de la barre WT en pointillés. Pourtant, sur l'échelle en racine cubique `u^(1/3)`, passer de `WT >= 0.50` (`u >= 12,5 %`) à `ALT <= 0.05` (`u <= 0,0125 %`) correspond à une perte d'au moins **99,9 % de l'usage linéaire** (`0.05^3 / 0.50^3 = 0.001`) et représente une hauteur visuelle `<= 2,10 px`.
+
+Le commit `9b4fa7a` introduit donc la **règle A** côté rendu SVG uniquement (aucune donnée TSV n'est arrondie ni modifiée ; l'infobulle conserve les valeurs exactes `from 0.83 to 0.03`) :
+
+* `is_abolished = delta_val <= -0.05 && (site.alt < 0.03 || (site.alt <= 0.05 && site.ref >= 0.50))`
+* `has_alt_bar = !is_abolished && site.alt >= 0.03`
+* Lorsque `is_abolished` est vrai, le site reçoit un **cercle creux à `0.0`** (`r="2.6"`, fond blanc, bord vert donneur ou rouge accepteur) et la barre WT en pointillés se centre directement au-dessus (`wt_x = sx`), sans barre pleine concurrente.
+* En revanche, un site conservant un usage résiduel mesurable (`ALT > 0.05`, comme `MET:c.2364G>A` `DL 0.92 -> 0.07`, où `h = 2,94 px`), un site faible qui baisse légèrement (`WT 0.12 -> ALT 0.04`), un site de bruit (`delta = -0.02`) ou un gain colocalisé conservent strictement la barre pleine habituelle.
+
+```js
+// MobiDetailsApp/static/javascript/md_variant.js:3511-3526 (règle A du cercle creux d'abolition 1D)
+    // hollow circle on complete loss (<0.03) or >=99.9% linear collapse of a strong site (ref>=0.50 -> alt<=0.05)
+    var is_abolished = delta_val <= -0.05 && (site.alt < 0.03 || (site.alt <= 0.05 && site.ref >= 0.50));
+    var has_alt_bar = !is_abolished && site.alt >= 0.03;
+    if (Math.abs(delta_val) >= 0.05) {
+      var wt_x = has_alt_bar ? (sx - 2.5) : sx;
+      var wt_y = s_base - site.ref * s_height;
+      svg_parts.push('<line x1="' + wt_x.toFixed(1) + '" y1="' + s_base + '" x2="' + wt_x.toFixed(1) + '" y2="' + wt_y.toFixed(1) + '" stroke="' + site_col + '" stroke-opacity="0.65" stroke-width="1.6" stroke-dasharray="2.5,2"/>');
+      svg_parts.push('<line x1="' + (wt_x - 2.2).toFixed(1) + '" y1="' + wt_y.toFixed(1) + '" x2="' + (wt_x + 2.2).toFixed(1) + '" y2="' + wt_y.toFixed(1) + '" stroke="' + site_col + '" stroke-opacity="0.75" stroke-width="1.4"/>');
+    }
+    if (is_abolished) {
+      // hollow circle at 0.0 makes complete or near-complete splice-site abolition unmistakable
+      svg_parts.push('<circle cx="' + sx.toFixed(1) + '" cy="' + (s_base - 2).toFixed(1) + '" r="2.6" fill="#ffffff" stroke="' + site_col + '" stroke-width="1.6"/>');
+    }
+    else if (has_alt_bar) {
+      svg_parts.push('<line x1="' + sx.toFixed(1) + '" y1="' + s_base + '" x2="' + sx.toFixed(1) + '" y2="' + (s_base - site.alt * s_height).toFixed(1) + '" stroke="' + site_col + '" stroke-width="2.2"/>');
+    }
+```
+
+#### Six couleurs, une par type de jonction (`col`, `md_utilities.py`, `md_variant.js`)
+
+* **`#c53030`** (rouge brique) : le gain de jonction **principal**, `o1` (un gain `>= 0.10` traité par la règle 2, ou un pseudo-exon de la règle 1) ;
+* **`#0f766e`** (sarcelle) : les gains **secondaires** (`o2`, `o3`... quand il y a plusieurs effets) ;
 * **`#2b6cb0`** (bleu MobiDetails) : une jonction canonique entre exons voisins, conservée ou résiduelle (`alt >= 0.02`), sur la piste `Mutant (ALT)` ;
 * **`#64748b`** (gris ardoise) : le flux résiduel (`alt >= 0.02`) d'une perte non canonique ou non annotée retenue par la règle 3, sur la piste `Mutant (ALT)` ;
 * **`#718096`** (gris bleuté) : toutes les jonctions mesurées de la piste `Wild-Type (REF)` (`base_col`) ;
 * **`#94a3b8`** (gris clair, en pointillés) : les jonctions RefSeq non mesurées (`unmeasured: true`) et les arcs fantômes des pertes totales (`lostGhost: true`).
 
-**L'export SVG (`download_spliceai2_svg`).** Le bouton d'export clone le SVG affiché, agrandit le `viewBox` à `0 0 980 400`, ajoute un fond blanc `#ffffff` et place le filigrane `MobiDetails - SpliceAI2 Visual` en `x="956" y="393"`. Le fond et le filigrane n'existent que dans le fichier téléchargé, pas à l'écran.
+**L'export SVG (`download_spliceai2_svg`).** Le bouton d'export clone le SVG affiché (y compris les cercles creux d'abolition 1D et l'en-tête `Predicted junction usage (0-1)`), agrandit le `viewBox` à `0 0 980 400`, ajoute un fond blanc `#ffffff` et place le filigrane `MobiDetails - SpliceAI2 Visual` en `x="956" y="393"`. Le fond et le filigrane n'existent que dans le fichier téléchargé, pas à l'écran.
 
 ![Polynômes de Bernstein de degré 3, tangentes verticales et placement des étiquettes d'arc](img/spliceai2/plate_bezier_bernstein.svg)
 
 *Figure 5.2 - Construction analytique des courbes de Bézier cubiques de `md_variant.js` : décomposition sur les polynômes de Bernstein de degré 3, décollage vertical imposé par `P1`/`P2`, hauteur exacte au sommet `B(0.5)` et résolution de l'abscisse d'étiquette par `sai2_solve_bezier_t`.*
 
 ```js
-// MobiDetailsApp/static/javascript/md_variant.js:3039-3062 (sai2_bezier_pt et sai2_solve_bezier_t) et 3069-3098 (assign_sai2_tiers)
+// MobiDetailsApp/static/javascript/md_variant.js:3057-3080 (sai2_bezier_pt et sai2_solve_bezier_t) et 3087-3116 (assign_sai2_tiers)
 function sai2_bezier_pt(x1, y1, cx1, cy1, cx2, cy2, x2, y2, t) {
   var u = 1 - t;
   return {
@@ -2254,7 +2107,7 @@ function assign_sai2_tiers(junctions) {
 ```
 
 ```js
-// MobiDetailsApp/static/javascript/md_variant.js:3270-3292 (resolve_corner_anchor) et 3319-3371 (épaisseur sw_num, point de contrôle cy, couleur col et tracé SVG)
+// MobiDetailsApp/static/javascript/md_variant.js:3296-3318 (resolve_corner_anchor) et 3345-3397 (épaisseur sw_num, point de contrôle cy, couleur col et tracé SVG)
     function resolve_corner_anchor(g_pos, sw_num, j_oid) {
       var raw_x = x_of(g_pos);
       function snap_box(box) {
@@ -2335,7 +2188,7 @@ function assign_sai2_tiers(junctions) {
 ```
 
 ```js
-// MobiDetailsApp/static/javascript/md_variant.js:2951-2977 (download_spliceai2_svg)
+// MobiDetailsApp/static/javascript/md_variant.js:2969-2995 (download_spliceai2_svg)
   var clone = svg.cloneNode(true);
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
   clone.setAttribute('viewBox', '0 0 ' + SAI2_VB_W + ' ' + SAI2_EXPORT_H);
@@ -2426,9 +2279,10 @@ def spliceai2_seq():
                 pass
 ```
 
-### 5.4 La piste de séquence `A C G T`, à la demande (`md_variant.js:2168-2328` et `3637-4041`)
+### 5.4 La piste de séquence `A C G T`, à la demande (`md_variant.js:2186-2346` et `3666-4070`)
 
 **1. Afficher les bases dans le bon sens, y compris pour les indels.**
+
 * Quand l'axe n'est pas retourné (gène sur le brin `+`, ou mode `True Genomic Scale`), la piste porte l'étiquette `GRCh38 (+)` et montre les bases telles que `hg38.2bit` les renvoie. Sur un gène du brin `-` en `True Genomic Scale`, un donneur canonique se lit donc `AC` et un accepteur `CT`, de gauche à droite, exactement comme dans IGV ou UCSC.
 * En `Compressed View` sur un gène du brin `-` (`x_of.flipped === true`), la piste porte l'étiquette `5'->3' (-)`. L'axe inverse l'ordre des positions (`g+1` se retrouve à gauche de `g`) et `sai2_complement_base` remplace chaque base par sa complémentaire. Le donneur, qui s'écrit `AC` sur le brin `+` (`g`=`A`, `g+1`=`C`), apparaît alors **`GT`** de gauche à droite, et l'accepteur `CT` apparaît **`AG`**, comme on a l'habitude de les lire.
 * **Pour les indels** (`sai2_format_variant_alt` et `render_sai2_seq_track`), la base d'ancrage du VCF est retirée, et la séquence est passée en complément inverse avec `sai2_revcomp_seq` si l'axe est retourné. Les bases délétées sont barrées d'un trait horizontal (`y=363`). Le repère d'insertion est placé en `x_of(pos + 0.5)`, c'est-à-dire entre `pos` et `pos+1`, ce qui le met automatiquement à gauche de la base d'ancrage quand le brin `-` est retourné.
@@ -2485,7 +2339,7 @@ sequenceDiagram
 ```
 
 ```js
-// MobiDetailsApp/static/javascript/md_variant.js:2175-2207 (couleurs IGV, complément et complément inverse) et 2294-2317 (indels)
+// MobiDetailsApp/static/javascript/md_variant.js:2193-2225 (couleurs IGV, complément et complément inverse) et 2312-2335 (indels)
 var SAI2_BASE_COLORS = {
   A: '#009600',
   C: '#0000cc',
@@ -2547,7 +2401,7 @@ function sai2_revcomp_seq(seq_str) {
 ```
 
 ```js
-// MobiDetailsApp/static/javascript/md_variant.js:2244-2275 (vérification de REF, y compris à cheval sur deux blocs)
+// MobiDetailsApp/static/javascript/md_variant.js:2262-2293 (vérification de REF, y compris à cheval sur deux blocs)
 function sai2_required_ref_chunks(pos, ref_str) {
   var expected = String(ref_str || '').toUpperCase().replace(/\s+/g, '');
   if (!expected || typeof pos !== 'number' || isNaN(pos) || pos < 1) {
@@ -2583,7 +2437,7 @@ function sai2_verify_ref_against_cache(pos, ref_str, cache) {
 ```
 
 ```js
-// MobiDetailsApp/static/javascript/md_variant.js:3649-3679 (sélection des segments à au moins 7.5 px/bp)
+// MobiDetailsApp/static/javascript/md_variant.js:3678-3708 (sélection des segments à au moins 7.5 px/bp)
   var cm = state.coord_map;
   var u_min = cm.g_to_u(g_min);
   var u_max = cm.g_to_u(g_max);
@@ -2618,7 +2472,7 @@ function sai2_verify_ref_against_cache(pos, ref_str, cache) {
 ```
 
 ```js
-// MobiDetailsApp/static/javascript/md_variant.js:3745-3805 (chargement par blocs de 500 bp, CSRF, seq_epoch, arrêt définitif sur 503)
+// MobiDetailsApp/static/javascript/md_variant.js:3774-3834 (chargement par blocs de 500 bp, CSRF, seq_epoch, arrêt définitif sur 503)
       if (state.seq_cache[c_idx] || state.seq_inflight[c_idx]) {
         return;
       }
@@ -2683,7 +2537,7 @@ function sai2_verify_ref_against_cache(pos, ref_str, cache) {
 ```
 
 ```js
-// MobiDetailsApp/static/javascript/md_variant.js:3986-4024 (render_sai2_seq_track : complément et repères des indels)
+// MobiDetailsApp/static/javascript/md_variant.js:4015-4053 (render_sai2_seq_track : complément et repères des indels)
   for (var ei = 0; ei < eligible.length; ei++) {
     var eseg = eligible[ei];
     var fsize = eseg.pxPerBp < 9.0 ? '9.5' : '10.5';
@@ -2732,77 +2586,72 @@ function sai2_verify_ref_against_cache(pos, ref_str, cache) {
 ### 5.5 Données nécessaires sur le serveur (rien de nouveau à installer)
 
 Toutes les ressources utilisées sont déjà présentes dans l'arborescence habituelle `/data/MobiDetails/resources/` :
+
 1. **Les fichiers SpliceAI2, avec leurs index et le BED** (`local_files['spliceai2_folder']` = `/static/resources/spliceai/v2/GRCh38/`) :
-   * `snv/chr{1..22,X,Y}.filtered.tsv.bgz` (+ `.tbi`) et `snv/spliceai2_covered.bed.gz` (+ `.tbi`)
-   * `indel/chr{1..22,X,Y}.filtered.tsv.bgz` (+ `.tbi`)
-   * `protein_coding_genes.tsv` *(facultatif : s'il manque, l'alerte sur le brin opposé n'affiche simplement pas de gène `ENSG` et garde les fiches déjà en base et le pseudo-VCF)*
+    * `snv/chr{1..22,X,Y}.filtered.tsv.bgz` (+ `.tbi`) et `snv/spliceai2_covered.bed.gz` (+ `.tbi`)
+    * `indel/chr{1..22,X,Y}.filtered.tsv.bgz` (+ `.tbi`)
+    * `protein_coding_genes.tsv` *(facultatif : s'il manque, l'alerte sur le brin opposé n'affiche simplement pas de gène `ENSG` et garde les fiches déjà en base et le pseudo-VCF)*
 2. **Les exons RefSeq** (`local_files['variant_validator']`) : `{GENE}.json`.
 3. **Le génome de référence GRCh38** (`local_files['human_genome_hg38'] + '.2bit'`) : `hg38.2bit` *(déjà requis par MobiDetails ; s'il manque, l'endpoint répond `503` et seule la piste de séquence disparaît)*.
 
 ---
 
-## 6. Tests automatisés et vérifications (43/43)
+## 6. Tests automatisés et vérifications (97/97)
 
-Les **43 nouveaux tests consacrés à SpliceAI2** sont répartis en trois suites, qui tournent sans base PostgreSQL et sans monter `/data/MobiDetails`. Ils s'ajoutent aux 11 tests tabix déjà présents dans `tests/test_md_utilities.py` et aux vérifications statiques (syntaxe ES5 et arbre syntaxique Python 3.6.8).
+Les **97 tests automatisés consacrés à SpliceAI2** sont répartis en quatre suites autonomes qui tournent sans base PostgreSQL et sans monter `/data/MobiDetails` (`14` tests Python purs dans `tests/test_md_utilities.py`, `22` tests Flask pour `POST /spliceai2_seq`, `45` tests Flask pour `POST /spliceai2_create_alt_tx`, et `16` tests Node.js ES5). Ils s'ajoutent aux 11 tests tabix historiques de `tests/test_md_utilities.py` et aux vérifications statiques (syntaxe ES5 et arbre syntaxique Python 3.6.8).
 
 ```bash
 # 1. Vérification syntaxique ES5 & compilation / AST Python 3.6.8 strict
 node --check MobiDetailsApp/static/javascript/md_variant.js tests/test_spliceai2_acgt_js.js
-python3 -m py_compile MobiDetailsApp/md_utilities.py tests/test_md_utilities.py
+python3 -m py_compile MobiDetailsApp/md_utilities.py MobiDetailsApp/ajax.py MobiDetailsApp/api.py tests/test_md_utilities.py tests/test_spliceai2_seq.py tests/test_spliceai2_alt_tx.py
 
-# 2. Tests unitaires JS (piste A C G T, brins +/- GT/AG, indels revcomp, cache 500 bp, contrôle REF, export SVG, cadrage auto/Reset, oid fusionné) - 12/12
+# 2. Tests unitaires JS (piste A C G T, cadrage, resolve_corner_anchor, en-tête SVG, PDF convert_dt, 1-clic alt-tx, cercle d'abolition 1D) - 16/16
 node tests/test_spliceai2_acgt_js.js
 
 # 3. Tests unitaires Flask POST /spliceai2_seq (CSRF, validation, 0-based 2bit, 400/404/405/503) - 22/22
 pytest --noconftest tests/test_spliceai2_seq.py -v
 
-# 4. Tests unitaires Python SpliceAI2 (sur mddev avec le venv MobiDetails) - inclut les 11 tests tabix existants + 9 nouveaux tests purs
-PYTHONPATH=. ./venv/bin/pytest tests/test_md_utilities.py -k "SpliceAI2 or spliceai2 or vv_json" -v
+# 4. Tests unitaires Flask POST /spliceai2_create_alt_tx (CSRF, maintenance, DB short-circuit, VV /auth_all, sécurité & rollbacks) - 45/45
+pytest --noconftest tests/test_spliceai2_alt_tx.py -v
+
+# 5. Tests unitaires Python SpliceAI2 (14 tests purs sans DB + 11 tests tabix existants sur mddev)
+pytest --noconftest tests/test_md_utilities.py -k "(spliceai2 or get_gene_exons_from_vv_json) and not test_get_value_from_tabix_file" -v
 ```
 
-### Détail des 43 tests
+### Détail des 97 tests dédiés
 
-1. **`tests/test_md_utilities.py` (9 tests Python)** :
-   * `test_parse_spliceai2_record_minus_strand_and_skipping` (`L1681`) : brin `-`, saut de l'exon 2, site 3'ss cryptique à `+12 bp`, perte canonique, `altScale` appliqué au seul exon sauté, plusieurs `oids` sur un même élément, jonctions `unmeasured` sans faux score, et sentinelles `-0.0` bien ignorées.
-   * `test_parse_spliceai2_record_pseudo_exon_and_guards` (`L1748`) : appariement d'un pseudo-exon de `+96 bp`, variant hors du transcrit affiché, gains à l'intérieur d'une insertion (`ref == 0.0`), correction de longueur pour une délétion VCF (`+4 - 1 = +3 bp`) et limite de la fenêtre `+/-32.7 kb`.
-   * `test_parse_spliceai2_record_met_exon14_real_tsv` (`L1817`) : rejoue la vraie ligne tabix GRCh38 de `NM_000245.4(MET):c.3028+1G>A` et vérifie `altScale = 0.77`, `optLabel`, l'effet sur le cadre, l'affichage `from WT to MT` et la présence de `plotData.ref/alt`.
-   * `test_parse_spliceai2_record_auto_region_enclosing_exons` (`L1870`) : vérifie le cadrage initial et `Reset` sur deux situations. D'abord un pseudo-exon de l'intron 1 de *MET* (`c.-15+3300A>G`), dont la jonction `Ex1->PE` vaut `+0.09`, sous `0.10`, et la jonction `PE->Ex2` `+0.22`. Ensuite des variants introniques d'un seul côté, dans un intron géant de `60 kb`, sur les brins `+` et `-` (avec `local_exons` continu, `coreRegion`, `autoRegion` et la jonction canonique de contexte).
-   * `test_spliceai2_antisense_genes_and_builder` (`L1952`) : bornes 1-based fermées de `protein_coding_genes.tsv`, conversion `MT -> chrM`, chevauchement par une indel, retrait de la version des `ENSG`, rechargement du cache sur `mtime`, et les trois scénarios `MUTYH`/`TOE1` (fiche déjà en base, gène `ENSG`, fichier TSV manquant).
-   * `test_get_gene_exons_from_vv_json_single_open` (`L2029`) : vérifie qu'un seul `open()` de `{GENE}.json` suffit pour obtenir `current_tx` et `alt_tx_map`, et que `get_exons_from_vv_json` se comporte comme avant.
-   * `test_find_spliceai2_alt_transcripts_anti_noise_and_clinical_cases` (`L2137`) : vérifie qu'aucune alerte n'est levée pour une simple différence d'UTR ou un exon éloigné (`MET:c.3028+1G>A`), puis teste les cinq situations de déclenchement (exon 10 de *MET*, *USH2A*) et la préférence donnée à MANE.
-   * `test_parse_spliceai2_record_rules_p0_p1_audit` (`L2463`) : six cas de non-régression sur les règles d'interprétation.
-     1. `MET:c.-14-17T>A`, avec l'écho non RefSeq placé au premier rang : le repérage préalable ne dépend pas de l'ordre, les échos `JG`/`JL` sont écartés, la boîte fusionnée vaut `oid == 'o1,o2'` sans exposer la clé `oids`, et tout reste dans `full6`.
-     2. Le contre-exemple de l'intron géant (`> 32.7 kb`), où `-3254->+1` reste bien parmi les conséquences.
-     3. `MET:c.-15+3300A>G`, avec deux sites associés par `match_1d_site` (`DG, -4; AG +0.18, -101`) et la jonction rattachée au pseudo-exon `Novel 3'ss from Cryptic exon (-4->+19872):`.
-     4. Un intron court (`100 bp`) qui vérifie `in_bounds` exon par exon, une troncature dans l'exon au-delà de `300 bp` (`-1251 bp`), un exitron de `-301 bp` (`Internal exon deletion`) et une insertion sur la borne `seg_lo`.
-     5. Une perte non canonique d'au moins `0.25` (`Exon 1->Exon 3`), qui produit bien `refJxns` et un arc `lostGhost` et relie `sites1D`.
-     6. `find_spliceai2_alt_transcripts`, qui distingue les pertes `JL` (`Loss of ...`) et prend en compte les gains 1D d'au moins `0.25` hors insertion.
-   * `test_parse_spliceai2_record_biology_guided_extension_cap` (`L2679-2844`) : vérifie sur les deux brins (`+` et `-`) le plafond d'allongement d'exon `300 bp / 1 000 bp` guidé par l'abolition du site canonique, ainsi que la transmission de `abolished_anchors` à la règle 4 et à `find_spliceai2_alt_transcripts`.
-     1. Brin `+` (dernière base de l'exon 1, `DL = -0.39` sur `Ex1 c5` + `Canonical loss Ex1->Ex2` + `JG` à `+650 bp`) débloqué en `Cryptic 5'ss (Exon 1, +650 bp):` (`exts` `+650 bp`, cadre renseigné), et cas symétrique brin `-` (`+540 bp` sur `Ex2 c3` avec `AL = -0.52` -> `Cryptic 3'ss (Exon 2, +540 bp):`).
-     2. Même jonction à `+650 bp` sans `DL`/`AL` ni perte canonique : reste plafonnée à `300 bp` et classée `Novel 5'ss to Exon 2:` (aucune boîte `exts`).
-     3. Extension à `+1150 bp` (`> 1 000 bp`) même avec `DL = -0.45` sur `Ex1 c5` : dépasse le plafond de `1 000 bp` et reste classée `Novel 5'ss to Exon 2:`.
-     4. Contrôle intronique profond (`+600 bp`, à plus de `300 bp` des deux exons) avec `Canonical loss = -0.30` mais `DL = 0` et `AL = 0` : `_get_spliceai2_abolished_anchors` reste vide (`set()`) et la jonction reste `Novel 5'ss to Exon 2:`.
-     5. Repli en l'absence de signal 1D (variant dans l'exon 1, `Canonical loss = -0.45`, `DL = 0`, `AL = 0`) : débloque uniquement `Ex1 c5` (`Cryptic 5'ss (Exon 1, +480 bp):`) sans débloquer `Ex2 c3` situé à `20 kb` (qui reste `Novel 3'ss from Exon 1:`).
-2. **`tests/test_spliceai2_seq.py` (22 tests pytest autonomes)** :
-   * `test_get_method_rejected_405` (1) : une requête `GET` est refusée avec un HTTP `405`.
-   * `test_csrf_protection_enforced` (1) : l'endpoint n'a pas de `@csrf.exempt`, et une requête sans jeton CSRF reçoit un HTTP `400`.
-   * `test_invalid_params_return_400` (17 cas paramétrés, `payload0..payload16`) : refus des chromosomes invalides (`chr1`, `MT`, `23`, tentatives d'injection), des coordonnées `start`/`end` nulles, négatives, inversées ou non numériques, et de toute fenêtre de plus de `600 bp`.
-   * `test_exact_zero_based_slice_and_clamping` (1) : découpage 0-based exact (`start-1:end`), arrêt propre en fin de chromosome, passage en majuscules.
-   * `test_file_handle_fallback_closed_and_error_degradation` (1) : fermeture de `_file_handle`, HTTP `404` pour un chromosome inconnu et HTTP `503` si le fichier `.2bit` est absent ou illisible.
-   * `test_parse_spliceai2_record_exposes_ref_alt_in_plot_data` (1) : `plotData['ref']` et `plotData['alt']` sont bien présents, en majuscules.
-3. **`tests/test_spliceai2_acgt_js.js` (12 tests Node.js, plus la vérification statique ES5)** :
-   * `IGV colors, complement, and revcomp helpers`
-   * `Plus-strand Compressed View renders GT donor, AG acceptor, GRCh38 (+)`
-   * `Minus-strand Compressed View (flipped) renders GT donor & AG acceptor`
-   * `Minus-strand True Genomic Scale renders uncomplemented GRCh38 (+) AC & CT`
-   * `Per-segment >= 7.5 px/bp gating renders only uncomp bases and muted compressed band`
-   * `zoom_spliceai2_base keeps ±45 bp 100% uncomp for deep intronic SNV & 30 bp deletion`
-   * `REF verification across 500 bp boundary, mismatch total block, and invalid_ref guard`
-   * `Oriented ALT formatting & rendering for flipped deletion, insertion, and complex indel`
-   * `Chunk cache dedup, out-of-order responses, CSRF header, transient fail, and 503 latch`
-   * `download_spliceai2_svg exports 980x400 with watermark at y=393`
-   * `init_spliceai2_visual & reset_spliceai2_zoom frame Exon 1..2 in both scales with clean Arial 9.5px variant label` (`L683-762`)
-   * `resolve_corner_anchor snaps both o1 and o2 arcs to comma-joined ext.oid` (`L764-817`) : une boîte d'extension fusionnée (`oid: 'o1,o2'`) accroche bien les deux arcs `o1` et `o2` à son coin supérieur (`y = 113.00`), tandis qu'une boîte voisine `o3` garde son propre ancrage (`y = 95.00`).
+#### 1. `tests/test_md_utilities.py` (14 tests Python purs)
+
+* `test_parse_spliceai2_record_minus_strand_and_skipping` (`L1681`) : brin `-`, saut de l'exon 2, site 3'ss cryptique à `+12 bp`, perte canonique, `altScale` linéaire appliqué au seul exon sauté, plusieurs `oids` sur un même élément, jonctions `unmeasured` sans faux score, et sentinelles `-0.0` ignorées.
+* `test_parse_spliceai2_record_pseudo_exon_and_guards` (`L1750`) : appariement d'un pseudo-exon de `+96 bp`, variant hors du transcrit affiché, gains au niveau d'une insertion (`ref == 0.0`), correction de longueur pour une délétion VCF (`+4 - 1 = +3 bp`) et limite de la fenêtre `+/-32.7 kb`.
+* `test_parse_spliceai2_record_met_exon14_real_tsv` (`L1819`) : rejoue la vraie ligne tabix GRCh38 de `NM_000245.4(MET):c.3028+1G>A` et vérifie `altScale = 0.457`, la liaison 1D causale sur le saut d'exon 14 (`-0.90 (DL, 0 bp)` / `-0.12 (AL, -142 bp)`), `optLabel`, l'effet sur le cadre, l'affichage `from WT to MT` et la présence de `plotData.ref/alt`.
+* `test_parse_spliceai2_record_auto_region_enclosing_exons` (`L1882`) : cadrage initial et `Reset` sur le pseudo-exon de l'intron 1 de *MET* (`c.-15+3300A>G`) et sur des variants introniques dans un intron géant de `60 kb` (brins `+` et `-`).
+* `test_spliceai2_antisense_genes_and_builder` (`L1964`) : bornes 1-based fermées de `protein_coding_genes.tsv`, conversion `MT -> chrM`, chevauchement par une indel, retrait de la version des `ENSG`, rechargement du cache sur `mtime` et scénarios `MUTYH`/`TOE1`.
+* `test_get_gene_exons_from_vv_json_single_open` (`L2041`) : ouverture unique de `{GENE}.json` pour `current_tx` + `alt_tx_map`, et rétrocompatibilité de `get_exons_from_vv_json`.
+* `test_find_spliceai2_alt_transcripts_anti_noise_and_clinical_cases` (`L2149`) : silence sur différence d'UTR ou exon éloigné (`MET:c.3028+1G>A`), 5 déclencheurs (`MET` exon 10, `USH2A`) et priorité MANE.
+* `test_parse_spliceai2_record_rules_p0_p1_audit` (`L2475`) : 6 cas de non-régression (ordre des échos sur `MET:c.-14-17T>A`, protection d'intron géant `> 32.7 kb`, double site 1D sur `MET:c.-15+3300A>G`, intron court `100 bp` + troncature `-1251 bp` + exitron + insertion sur `seg_lo`, perte non canonique `Exon 1->3`, et `Loss of ...` dans `find_spliceai2_alt_transcripts`).
+* `test_parse_spliceai2_record_biology_guided_extension_cap` (`L2699`) : plafond `300 bp / 1 000 bp` sur brins `+` et `-`, borne abolie par perte 1D ou repli 2D proche, rejet au-delà de `1 000 bp` et sur variant intronique profond.
+* `test_parse_spliceai2_record_scientific_calibration` (`L2867`, commit `cb9004c`) : admission uniforme `>= 0.10`, qualification toujours `Cryptic` + `, basal WT usage` / `, basal WT skipping` à `ref >= 0.40`, `altScale` linéaire `(max(alt, maxGain)/ref)^3` dès `ref >= 0.30` (sans `1 - sum(skipDeltas)`), liaison `skip_targets` + `loss_site_oids` isolée par signe.
+* `test_parse_spliceai2_record_rule4_uncovered_top1d` (`L3022`, commit `fc1c422`) : règle 4 sur `top_1d >= 0.10` non couvert (cas réel *LRBA* `DG +0.47` devant `Boundary-crossing +0.12`, diagnostic partenaire `> 32.7 kb`, `rule4_exon_idx`, garde `top_1d_outside`, intra-insertion, `has_suppressed_jl`, isolation de signe dans `real_site_map`).
+* `test_parse_spliceai2_record_harmonized_jlines_and_slines` (`L3272`, commit `cb6f209`) : formatage `_sai2_bp_offset` (`0 bp`, `+N bp`, `-N bp`), `jLines` 2 lignes sur pseudo-exon (généralisé à tout numéro d'exon `Ex10->PE` / `PE->Ex11`, tri décroissant), `sLines` plafonné à 2 lignes sur saut multi-exons, couverture de tous les chemins (`oob`, Règle 1, 2, 3, 4), zéro `o1`/`o2` dans les chaînes affichées.
+* `test_spliceai2_mutyh_toe1_red_alert_cases` (`L3531`, commit `550d9d7`) : rejeu des cas réels *MUTYH*/*TOE1* `1-45340837-G-T` (sur *TOE1* sans alerte rouge) et `1-45340305-G-A` (alerte rouge sur *MUTYH* puis silence sur *TOE1*) en Mode 1 (`otherIds`, `ensgGenes == []`) ; le Mode 2 (`ENSG` + pseudo-VCF) est couvert dans `test_spliceai2_antisense_genes_and_builder` (`L1964`).
+* `test_spliceai2_met_exon13_exon14_and_exon10_cases` (`L3609`, commit `550d9d7`) : validation des alertes jaunes *MET* exon 10 (`7-116759337-T-A` et `7-116759490-G-A`) et du silence attendu sur les derniers nucléotides des exons 13 et 14 (`chr7:116771654` et `chr7:116771989`) face aux géométries RefSeq identiques.
+
+#### 2. `tests/test_spliceai2_seq.py` (22 tests pytest autonomes)
+
+* `test_get_method_rejected_405` (1), `test_csrf_protection_enforced` (1), `test_invalid_params_return_400` (17 cas paramétrés), `test_exact_zero_based_slice_and_clamping` (1), `test_file_handle_fallback_closed_and_error_degradation` (1) et `test_parse_spliceai2_record_exposes_ref_alt_in_plot_data` (1).
+
+#### 3. `tests/test_spliceai2_alt_tx.py` (45 tests pytest autonomes, commit `550d9d7`)
+
+* Méthode HTTP `405` (1), CSRF manquant `400` (1), maintenance `503` (1), entrées invalides/malveillantes/Unicode non ASCII `400` (15 cas paramétrés), chromosome inconnu `400` + `close_db` (1), transcrit inconnu ou `variant_creation` désactivé `400` (1), court-circuit DB `already_exists: True` sans appel VV (1), création `NM_001127500.3` connecté (1) et anonyme sans mutation de `g.user` (1), utilisateur par défaut manquant `500` (1), indisponibilité/réseau/JSON VV `502` (1), `vv_internal_server_error` `502` (1), refus de substitution silencieuse de version RefSeq `422` (1), erreurs/exceptions/booléen de `create_var_vv` avec `rollback` + `close_db` (1), rejet des `variant_id <= 0` en DB et en création (1), réponses HTTP `4xx` de VV `502` (4 cas paramétrés : `401`/`403`/`404`/`429`), exception `get_vv_token()` `502` (1), entrée `vv_data[key]` non-dict `502` (4 cas paramétrés), rejet clé VV non ASCII (1), `mobidetails_error` vide/espaces/`None` `500` (3 cas paramétrés), erreur opérationnelle DB + `rollback` `500` (1), `get_db() is None` `503` (1) et vérification de parité entre la route Flask `api.variant` et `validVariantUrlRe` côté JS (1).
+
+#### 4. `tests/test_spliceai2_acgt_js.js` (16 tests Node.js + contrôle statique ES5)
+
+* Tests 1 à 12 : couleurs IGV, complément/revcomp, piste `A C G T` brins `+`/`-` (`GT`/`AG`) et `True Genomic Scale`, filtrage `>= 7.5 px/bp`, zoom `±45 bp` sur SNV et délétion 30 bp, contrôle `REF` à cheval sur la frontière `500 bp`, indels retournées, cache `500 bp` + CSRF + `503`, export SVG `980x400` avec filigrane, cadrage `coreRegion`/`autoRegion` + étiquette `Arial 9.5px`, ancrage `resolve_corner_anchor` sur `oid` fusionné `'o1,o2'`.
+* Test 13 (`L820`, `cb6f209`) : en-tête SVG `Predicted junction usage (0-1)` sans mention `Cube-root scale`.
+* Test 14 (`L864`, `cb6f209`) : `convert_dt` préserve les lignes `.sai2-cell-line` empilées avec `'\n'` et applique le code couleur SpliceAI2 selon le delta de la ligne 1.
+* Test 15 (`L1085`, `550d9d7`) : `annotate_spliceai2_alt_tx` vérifie redirection 1-clic, garde anti-double-clic, listes blanches d'URLs, échappement anti-XSS DOM pur, et repli erreur avec réactivation du bouton.
+* Test 16 (`L1343`, `9b4fa7a`) : règle A du cercle creux d'abolition 1D (`MET:c.2364G>A` `AL 0.83->0.03`, `SMCHD1` `0.70->0.04`, bornes exactes `ref=0.50 / alt=0.05`, conservation de barre sur `DL 0.92->0.07` et sur sites faibles/bruit, colocalisation gain+perte, et export SVG).
 
 ---
 
@@ -2812,7 +2661,7 @@ La branche `spliceai2-visual` contient deux commits qui ne servent qu'à contour
 
 | Commit SHA | Fichier et fonction | Modification (uniquement pour `mddev`) | Pourquoi c'était nécessaire sur `mddev` |
 |---|---|---|---|
-| **`0cd3b58`** | `MobiDetailsApp/md_utilities.py` -> `check_position_in_bed` (`L6482-6484`) | `except FileNotFoundError:` devient `except (FileNotFoundError, PermissionError):` | `/data/MobiDetails/resources/exons_enhancers/hg38_EE.bed` est en `-rwx------` (propriétaire `mobidetails`), ce qui faisait planter la page variant sous l'utilisateur `hakim`. |
+| **`0cd3b58`** | `MobiDetailsApp/md_utilities.py` -> `check_position_in_bed` (`L6618-6620`) | `except FileNotFoundError:` devient `except (FileNotFoundError, PermissionError):` | `/data/MobiDetails/resources/exons_enhancers/hg38_EE.bed` est en `-rwx------` (propriétaire `mobidetails`), ce qui faisait planter la page variant sous l'utilisateur `hakim`. |
 | **`28ad8ee`** | `MobiDetailsApp/md_utilities.py` -> `get_value_from_tabix_file` (`L800-803`) | `tb = tabix.open(tabix_file)` est entouré d'un `try / except tabix.TabixError:` | L'index `AlphaGenome` n'est pas lisible sur `mddev`, et `tabix.TabixError` était levée avant même d'arriver au bloc SpliceAI2. |
 
 **Les deux morceaux de code à retirer avant la PR :**
@@ -2826,17 +2675,19 @@ La branche `spliceai2-visual` contient deux commits qui ne servent qu'à contour
 ```
 
 ```python
-# MobiDetailsApp/md_utilities.py:6482-6484 (commit 0cd3b58 - mddev-only)
+# MobiDetailsApp/md_utilities.py:6618-6620 (commit 0cd3b58 - mddev-only)
     except (FileNotFoundError, PermissionError):
         print("Fichier {0} inaccessible.".format(bed_file_path))
         return False
 ```
 
 > **À faire avant toute PR vers `vidboda/MobiDetails` (`master`)** :
-> repartir de `origin/master` (`d38ec39`) pour créer une branche propre **sans** ces deux modifications (ou les annuler explicitement par un revert), puis découper la PR en **trois commits** faciles à relire :
+> repartir de `origin/master` (`d38ec39`) pour créer une branche propre **sans** ces deux modifications (ou les annuler explicitement par un revert), puis découper la PR en **quatre commits** faciles à relire :
+>
 > 1. **Commit 1, le backend SpliceAI2 et les alertes** : `md_resources.yaml`, `md_utilities.py` (sans `0cd3b58` ni `28ad8ee`), `api.py`, `tests/test_md_utilities.py`.
-> 2. **Commit 2, les tableaux, les alertes et le Sashimi SVG côté navigateur** : `variant.html`, `base.html`, `md.css`, `md_variant.js` (sans la piste ACGT).
-> 3. **Commit 3, la piste de séquence `A C G T` (option B)** : `ajax.py`, l'ajout de `ref`/`alt` dans `plotData`, la partie `A C G T` de `md_variant.js`, `variant.html` et `md.css`, ainsi que `tests/test_spliceai2_seq.py` et `tests/test_spliceai2_acgt_js.js`.
+> 2. **Commit 2, les tableaux harmonisés, les alertes et le Sashimi SVG côté navigateur** : `variant.html`, `base.html`, `md.css`, `md_variant.js` (hors piste ACGT et création 1-clic).
+> 3. **Commit 3, la piste de séquence `A C G T`** : `ajax.py` (`/spliceai2_seq`), `ref`/`alt` dans `plotData`, la partie `A C G T` de `md_variant.js`, `tests/test_spliceai2_seq.py` et la partie `A C G T` de `tests/test_spliceai2_acgt_js.js`.
+> 4. **Commit 4, la création directe 1-clic d'un autre transcrit `NM_`** : `ajax.py` (`/spliceai2_create_alt_tx`), bouton bleu dans `variant.html`, `annotate_spliceai2_alt_tx()` dans `md_variant.js`, et `tests/test_spliceai2_alt_tx.py`.
 
 ---
 
