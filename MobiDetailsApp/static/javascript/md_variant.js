@@ -4101,3 +4101,170 @@ function apply_sai2_outcome_opacity() {
     rect.setAttribute('stroke-dasharray', is_skipped ? '3,2' : '');
   }
 }
+
+function annotate_spliceai2_alt_tx(btnEl) {
+  if (!btnEl || btnEl.disabled) {
+    return;
+  }
+  btnEl.disabled = true;
+
+  var statusEl = null;
+  if (btnEl.parentNode && typeof btnEl.parentNode.querySelector === 'function') {
+    statusEl = btnEl.parentNode.querySelector('.sai2-alt-status');
+  }
+  if (!statusEl && btnEl.nextSibling) {
+    var sib = btnEl.nextSibling;
+    while (sib) {
+      if (sib.nodeType === 1 && sib.className && sib.className.indexOf('sai2-alt-status') !== -1) {
+        statusEl = sib;
+        break;
+      }
+      sib = sib.nextSibling;
+    }
+  }
+
+  var refseq = btnEl.getAttribute ? (btnEl.getAttribute('data-refseq') || '') : '';
+  var endpointUrl = btnEl.getAttribute ? (btnEl.getAttribute('data-url') || '') : '';
+  var csrfToken = btnEl.getAttribute ? (btnEl.getAttribute('data-csrf') || '') : '';
+  var geneUrl = btnEl.getAttribute ? (btnEl.getAttribute('data-gene-url') || '') : '';
+  refseq = String(refseq).replace(/^\s+|\s+$/g, '');
+  endpointUrl = String(endpointUrl).replace(/^\s+|\s+$/g, '');
+  csrfToken = String(csrfToken).replace(/^\s+|\s+$/g, '');
+  geneUrl = String(geneUrl).replace(/^\s+|\s+$/g, '');
+
+  var validVariantUrlRe = /^\/api\/variant\/[1-9]\d*\/browser\/?$/;
+  var validGeneUrlRe = /^\/gene\/[A-Za-z0-9_-]+$/;
+  var validEndpointRe = /^\/(?!\/)[A-Za-z0-9_\/-]+$/;
+
+  function clearStatus() {
+    if (!statusEl) {
+      return;
+    }
+    while (statusEl.firstChild) {
+      statusEl.removeChild(statusEl.firstChild);
+    }
+  }
+
+  function renderError(msg) {
+    clearStatus();
+    if (statusEl && typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      var errSpan = document.createElement('span');
+      errSpan.className = 'w3-text-red';
+      errSpan.textContent = msg;
+      statusEl.appendChild(errSpan);
+      if (geneUrl && validGeneUrlRe.test(geneUrl)) {
+        statusEl.appendChild(document.createTextNode(' '));
+        var fallbackLink = document.createElement('a');
+        fallbackLink.setAttribute('href', geneUrl);
+        fallbackLink.setAttribute('target', '_blank');
+        fallbackLink.setAttribute('rel', 'noopener noreferrer');
+        fallbackLink.textContent = '(Open gene page)';
+        statusEl.appendChild(fallbackLink);
+      }
+    }
+    btnEl.disabled = false;
+  }
+
+  function readDomText(elId) {
+    if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+      var el = document.getElementById(elId);
+      if (el && typeof el.textContent === 'string') {
+        return el.textContent.replace(/^\s+|\s+$/g, '');
+      }
+    }
+    if (typeof $ !== 'undefined') {
+      var jqEl = $('#' + elId);
+      if (jqEl && jqEl.length && typeof jqEl.text === 'function') {
+        return String(jqEl.text()).replace(/^\s+|\s+$/g, '');
+      }
+    }
+    return '';
+  }
+
+  var variantGhgvs = readDomText('hgvs_strict_genomic_hg38');
+  var geneSymbol = readDomText('gene_symbol');
+
+  if (!variantGhgvs || !geneSymbol || !refseq || !endpointUrl || !validEndpointRe.test(endpointUrl)) {
+    renderError('Unable to start annotation: missing variant parameters.');
+    return;
+  }
+  if (typeof $ === 'undefined' || typeof $.ajax !== 'function') {
+    renderError('Unable to start annotation: AJAX client unavailable.');
+    return;
+  }
+
+  clearStatus();
+  if (statusEl && typeof document !== 'undefined' && typeof document.createElement === 'function') {
+    var spinIcon = document.createElement('i');
+    spinIcon.className = 'fa fa-spinner w3-spin';
+    spinIcon.setAttribute('aria-hidden', 'true');
+    statusEl.appendChild(spinIcon);
+    statusEl.appendChild(document.createTextNode(' Annotating on ' + refseq + '...'));
+  }
+
+  var reqHeaders = {};
+  if (csrfToken) {
+    reqHeaders['X-CSRFToken'] = csrfToken;
+  }
+
+  $.ajax({
+    type: 'POST',
+    url: endpointUrl,
+    dataType: 'json',
+    headers: reqHeaders,
+    data: {
+      variant_ghgvs: variantGhgvs,
+      gene_symbol: geneSymbol,
+      refseq: refseq
+    }
+  })
+  .done(function(data) {
+    if (data && typeof data.url === 'string' && validVariantUrlRe.test(data.url)) {
+      clearStatus();
+      if (btnEl.style) {
+        btnEl.style.display = 'none';
+      }
+      if (statusEl && typeof document !== 'undefined' && typeof document.createElement === 'function') {
+        var linkEl = document.createElement('a');
+        linkEl.setAttribute('href', data.url);
+        linkEl.textContent = (data.label && typeof data.label === 'string') ? data.label : ('Open ' + refseq);
+        linkEl.onclick = function() {
+          if (typeof show_loader === 'function') {
+            show_loader();
+          }
+        };
+        statusEl.appendChild(linkEl);
+      }
+      if (typeof show_loader === 'function') {
+        show_loader();
+      }
+      if (typeof window !== 'undefined' && window.location && typeof window.location.assign === 'function') {
+        window.location.assign(data.url);
+      }
+    }
+    else if (data && typeof data.mobidetails_error === 'string' && data.mobidetails_error) {
+      renderError(data.mobidetails_error);
+    }
+    else {
+      renderError('Unexpected response while annotating on ' + refseq + '.');
+    }
+  })
+  .fail(function(xhr) {
+    var errMsg = 'Annotation failed on ' + refseq + '. Please retry.';
+    if (xhr && xhr.responseJSON && typeof xhr.responseJSON.mobidetails_error === 'string' && xhr.responseJSON.mobidetails_error) {
+      errMsg = xhr.responseJSON.mobidetails_error;
+    }
+    else if (xhr && typeof xhr.responseText === 'string' && xhr.responseText) {
+      try {
+        var parsed = JSON.parse(xhr.responseText);
+        if (parsed && typeof parsed.mobidetails_error === 'string' && parsed.mobidetails_error) {
+          errMsg = parsed.mobidetails_error;
+        }
+      }
+      catch (e) {
+        // Keep generic fallback message on non-JSON error payloads
+      }
+    }
+    renderError(errMsg);
+  });
+}

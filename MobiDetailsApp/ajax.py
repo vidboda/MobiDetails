@@ -3246,3 +3246,279 @@ def spliceai2_seq():
                     genome._file_handle.close()
             except Exception:
                 pass
+
+
+# -------------------------------------------------------------------
+# web app - ajax to annotate a variant directly on an alternative NM_ transcript
+# from SpliceAI2 yellow-alert banners (CSRF-protected)
+
+
+@bp.route('/spliceai2_create_alt_tx', methods=['POST'])
+def spliceai2_create_alt_tx():
+    if md_utilities.get_running_mode() == 'maintenance':
+        return jsonify({
+            'mobidetails_error': 'MobiDetails is currently in maintenance mode and cannot annotate new variants.'
+        }), 503
+
+    chrom_regexp = md_utilities.regexp['ncbi_chrom']
+    variant_regexp = md_utilities.regexp['variant']
+    gene_symbol_regexp = md_utilities.regexp['gene_symbol']
+    ncbi_transcript_regexp = md_utilities.regexp['ncbi_transcript']
+
+    variant_ghgvs_raw = request.form.get('variant_ghgvs', '')
+    gene_symbol_raw = request.form.get('gene_symbol', '')
+    refseq_raw = request.form.get('refseq', '')
+
+    match_ghgvs = re.search(
+        r'^({0}):g\.({1})\Z'.format(chrom_regexp, variant_regexp),
+        variant_ghgvs_raw,
+        re.ASCII
+    )
+    match_gene = re.search(
+        r'^({0})\Z'.format(gene_symbol_regexp),
+        gene_symbol_raw,
+        re.ASCII
+    )
+    match_refseq = re.search(
+        r'^({0})\Z'.format(ncbi_transcript_regexp),
+        refseq_raw,
+        re.ASCII
+    )
+    if not (match_ghgvs and match_gene and match_refseq and refseq_raw.startswith('NM_')):
+        return jsonify({'mobidetails_error': 'Invalid parameters.'}), 400
+
+    ncbi_chr = match_ghgvs.group(1)
+    g_var = match_ghgvs.group(2)
+    variant_ghgvs = '{0}:g.{1}'.format(ncbi_chr, g_var)
+    gene_symbol = match_gene.group(1)
+    target_refseq = match_refseq.group(1)
+
+    db = None
+    try:
+        db = get_db()
+        if db is None:
+            return jsonify({'mobidetails_error': 'Database connection unavailable.'}), 503
+        curs = db.cursor(cursor_factory=psycopg2.extras.DictCursor)
+
+        # Verify hg38 NCBI chromosome accession
+        curs.execute(
+            """
+            SELECT name
+            FROM chromosomes
+            WHERE ncbi_name = %s
+                AND genome_version = 'hg38'
+            """,
+            (ncbi_chr,)
+        )
+        res_chr = curs.fetchone()
+        if not res_chr:
+            return jsonify({
+                'mobidetails_error': 'Unknown hg38 chromosome {0}.'.format(ncbi_chr)
+            }), 400
+        chrom = res_chr['name']
+
+        # Verify target gene/transcript is enabled for variant creation
+        curs.execute(
+            """
+            SELECT gene_symbol, refseq
+            FROM gene
+            WHERE gene_symbol = %s
+                AND refseq = %s
+                AND variant_creation IN ('ok', 'hg19_mapping_default')
+            """,
+            (gene_symbol, target_refseq)
+        )
+        res_gene = curs.fetchone()
+        if not res_gene:
+            return jsonify({
+                'mobidetails_error': 'Transcript {0} for gene {1} is not available for variant annotation in MobiDetails.'.format(
+                    target_refseq, gene_symbol
+                )
+            }), 400
+
+        # Short-circuit if variant is already annotated on the target transcript
+        curs.execute(
+            """
+            SELECT b.feature_id, a.c_name
+            FROM variant_feature a, variant b
+            WHERE a.id = b.feature_id
+                AND a.gene_symbol = %s
+                AND a.refseq = %s
+                AND b.genome_version = 'hg38'
+                AND b.g_name = %s
+                AND b.chr = %s
+            """,
+            (gene_symbol, target_refseq, g_var, chrom)
+        )
+        res_existing = curs.fetchone()
+        existing_id = res_existing['feature_id'] if res_existing else None
+        if isinstance(existing_id, int) and not isinstance(existing_id, bool) and existing_id > 0:
+            prefix = md_utilities.get_var_beginning(target_refseq) or 'c'
+            return jsonify({
+                'mobidetails_id': existing_id,
+                'url': url_for('api.variant', variant_id=existing_id, caller='browser'),
+                'label': '{0}({1}):{2}.{3}'.format(
+                    target_refseq, gene_symbol, prefix, res_existing['c_name']
+                ),
+                'already_exists': True
+            })
+
+        # Query VariantValidator /auth_all on GRCh38 genomic HGVS
+        vv_base_url = md_utilities.get_vv_api_url('browser')
+        if not vv_base_url:
+            return jsonify({
+                'mobidetails_error': 'VariantValidator is currently unavailable. Please retry later.'
+            }), 502
+        vv_header = dict(md_utilities.api_agent)
+        vv_url = '{0}VariantValidator/variantvalidator/GRCh38/{1}:g.{2}/auth_all?content-type=application/json'.format(
+            vv_base_url, ncbi_chr, g_var
+        )
+        try:
+            vv_header['Authorization'] = 'Bearer {0}'.format(md_utilities.get_vv_token())
+            vv_resp = http.request(
+                'GET',
+                vv_url,
+                headers=vv_header,
+                timeout=urllib3.Timeout(connect=10, read=120)
+            )
+            vv_data = json.loads(vv_resp.data.decode('utf-8'))
+        except Exception:
+            return jsonify({
+                'mobidetails_error': 'VariantValidator did not return a valid response for {0}. Please retry later.'.format(
+                    variant_ghgvs
+                )
+            }), 502
+        if not isinstance(vv_data, dict):
+            return jsonify({
+                'mobidetails_error': 'VariantValidator returned an unexpected response for {0}.'.format(
+                    variant_ghgvs
+                )
+            }), 502
+        vv_error = md_utilities.vv_internal_server_error('cli', vv_data, variant_ghgvs)
+        if vv_error != 'vv_ok':
+            return jsonify(vv_error), 502
+        vv_status = getattr(vv_resp, 'status', 200)
+        if vv_status >= 400:
+            return jsonify({
+                'mobidetails_error': 'VariantValidator returned HTTP {0} for {1}. Please retry later.'.format(
+                    vv_status, variant_ghgvs
+                )
+            }), 502
+
+        # Match exact target RefSeq version (no silent version substitution)
+        vv_key_var = None
+        vv_prefix = None
+        vv_variant = None
+        target_key_re = re.compile(
+            r'^{0}:([cn])\.({1})\Z'.format(re.escape(target_refseq), variant_regexp),
+            re.ASCII
+        )
+        for key in vv_data.keys():
+            if not isinstance(key, str):
+                continue
+            match_key = target_key_re.search(key)
+            if match_key:
+                vv_key_var = key
+                vv_prefix = match_key.group(1)
+                vv_variant = match_key.group(2)
+                break
+        if not vv_key_var:
+            return jsonify({
+                'mobidetails_error': 'VariantValidator could not map {0} onto {1}.'.format(
+                    variant_ghgvs, target_refseq
+                )
+            }), 422
+        if not isinstance(vv_data.get(vv_key_var), dict):
+            return jsonify({
+                'mobidetails_error': 'VariantValidator returned an unexpected response for {0}.'.format(
+                    variant_ghgvs
+                )
+            }), 502
+
+        # Resolve user context without mutating global g.user for anonymous sessions
+        current_user = getattr(g, 'user', None)
+        if current_user:
+            user_ctx = g
+        else:
+            user_obj = md_utilities.get_api_key(curs, None, 'user_object')
+            if not user_obj or 'id' not in user_obj:
+                return jsonify({
+                    'mobidetails_error': 'Unable to resolve default MobiDetails user for variant annotation.'
+                }), 500
+            user_ctx = type('_UserCtx', (object,), {'user': user_obj})()
+
+        new_variant_hgvs = '{0}.{1}'.format(vv_prefix, vv_variant)
+        try:
+            creation_res = md_utilities.create_var_vv(
+                vv_key_var,
+                gene_symbol,
+                target_refseq,
+                new_variant_hgvs,
+                new_variant_hgvs,
+                vv_data,
+                'cli',
+                db,
+                user_ctx
+            )
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            return jsonify({
+                'mobidetails_error': 'An unexpected error occurred while annotating {0} on {1}.'.format(
+                    variant_ghgvs, target_refseq
+                )
+            }), 500
+
+        if isinstance(creation_res, int) and not isinstance(creation_res, bool) and creation_res > 0:
+            curs.execute(
+                """
+                SELECT c_name
+                FROM variant_feature
+                WHERE id = %s
+                """,
+                (creation_res,)
+            )
+            res_created = curs.fetchone()
+            created_c_name = res_created['c_name'] if (res_created and res_created['c_name']) else vv_variant
+            prefix = md_utilities.get_var_beginning(target_refseq) or vv_prefix
+            return jsonify({
+                'mobidetails_id': creation_res,
+                'url': url_for('api.variant', variant_id=creation_res, caller='browser'),
+                'label': '{0}({1}):{2}.{3}'.format(
+                    target_refseq, gene_symbol, prefix, created_c_name
+                ),
+                'already_exists': False
+            })
+
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        if isinstance(creation_res, dict) and 'mobidetails_error' in creation_res:
+            raw_err = creation_res.get('mobidetails_error')
+            if raw_err is not None:
+                err_msg = ' '.join(str(raw_err).split())
+                if err_msg:
+                    return jsonify({'mobidetails_error': err_msg}), 422
+        if isinstance(creation_res, str) and creation_res.strip():
+            return jsonify({'mobidetails_error': ' '.join(creation_res.split())}), 422
+        return jsonify({
+            'mobidetails_error': 'Unable to annotate {0} on {1}.'.format(
+                variant_ghgvs, target_refseq
+            )
+        }), 500
+    except Exception:
+        if db is not None:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+        return jsonify({
+            'mobidetails_error': 'A database error occurred while annotating {0} on {1}.'.format(
+                variant_ghgvs, target_refseq
+            )
+        }), 500
+    finally:
+        close_db()

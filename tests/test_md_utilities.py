@@ -3364,7 +3364,7 @@ def test_parse_spliceai2_record_harmonized_jlines_and_slines():
         row_pe_tie_dn0, pos_pe_p, 'A', 'G', '+', vv_ex10_11, 'NM_001010.1'
     )
     check_display_hygiene(res_tie_dn0)
-    assert [l['sub'] for l in res_tie_dn0['outcomes'][0]['jLines']] == [
+    assert [line['sub'] for line in res_tie_dn0['outcomes'][0]['jLines']] == [
         '(from 0.02 to 0.32, PE->Ex11)',
         '(from 0.04 to 0.34, Ex10->PE)',
     ]
@@ -3377,7 +3377,7 @@ def test_parse_spliceai2_record_harmonized_jlines_and_slines():
         row_pe_tie_up0, pos_pe_p, 'A', 'G', '+', vv_ex10_11, 'NM_001010.1'
     )
     check_display_hygiene(res_tie_up0)
-    assert [l['sub'] for l in res_tie_up0['outcomes'][0]['jLines']] == [
+    assert [line['sub'] for line in res_tie_up0['outcomes'][0]['jLines']] == [
         '(from 0.04 to 0.34, Ex10->PE)',
         '(from 0.02 to 0.32, PE->Ex11)',
     ]
@@ -3526,6 +3526,256 @@ def test_parse_spliceai2_record_harmonized_jlines_and_slines():
         {'delta': '-0.45', 'color': '#FF6020', 'sub': '(AL, -102 bp)'},
     ]
     assert o_mskip['sSub'] == '(DL, 0 bp; AL -0.45, -102 bp)'
+
+
+def test_spliceai2_mutyh_toe1_red_alert_cases(monkeypatch):
+    # Verify MUTYH (-) / TOE1 (+) opposite-strand SpliceAI2 red-alert behavior
+    rows_by_query = {
+        'chr1:45340837-45340837': [
+            _make_sai2_row('chr1', 45340837, 'G', 'T', '+', summary='0.83'),
+            _make_sai2_row('chr1', 45340837, 'G', 'T', '-', summary='0.01'),
+        ],
+        'chr1:45340305-45340305': [
+            _make_sai2_row('chr1', 45340305, 'G', 'A', '+', summary='0.80'),
+            _make_sai2_row('chr1', 45340305, 'G', 'A', '-', summary='0.01'),
+        ],
+    }
+
+    class _FakeTabix(object):
+        def querys(self, query):
+            return list(rows_by_query.get(query, []))
+
+    monkeypatch.setattr(md_utilities.tabix, 'open', lambda path: _FakeTabix())
+
+    # 1. 1-45340837-G-T viewed on TOE1 (+) (strand(+)=0.83, strand(-)=0.01 < 0.25) -> NO red alert
+    var_45340837 = {'chr': '1', 'pos': 45340837, 'pos_ref': 'G', 'pos_alt': 'T'}
+    vf_toe1_837 = {'strand': '+'}
+    rec_toe1_837 = md_utilities.get_value_from_tabix_file(
+        'SpliceAI2', '/fake/spliceai2.tsv.gz', var_45340837, vf_toe1_837
+    )
+    assert isinstance(rec_toe1_837, list)
+    assert rec_toe1_837[4] == '+'
+    assert rec_toe1_837[83] == '0.83'
+    assert vf_toe1_837['_sai2_antisense'] is None
+
+    # 2. 1-45340305-G-A viewed on MUTYH (-) (strand(-)=0.01, strand(+)=0.80 >= 0.25) -> RED ALERT linking TOE1
+    var_45340305 = {'chr': '1', 'pos': 45340305, 'pos_ref': 'G', 'pos_alt': 'A'}
+    vf_mutyh_305 = {'strand': '-'}
+    rec_mutyh_305 = md_utilities.get_value_from_tabix_file(
+        'SpliceAI2', '/fake/spliceai2.tsv.gz', var_45340305, vf_mutyh_305
+    )
+    assert isinstance(rec_mutyh_305, list)
+    assert rec_mutyh_305[4] == '-'
+    assert rec_mutyh_305[83] == '0.01'
+    assert vf_mutyh_305['_sai2_antisense'] is not None
+    assert vf_mutyh_305['_sai2_antisense'][4] == '+'
+    assert vf_mutyh_305['_sai2_antisense'][83] == '0.80'
+
+    other_ids_305 = [
+        {
+            'feature_id': 501,
+            'gene_symbol': 'TOE1',
+            'refseq': 'NM_025077.4',
+            'c_name': '52+1G>A',
+            'canonical': True,
+            'strand': '+',
+        }
+    ]
+    anti_info = md_utilities.build_spliceai2_antisense_info(
+        vf_mutyh_305['_sai2_antisense'], '1-45340305-G-A', other_ids_305
+    )
+    assert anti_info is not None
+    assert anti_info['score'] == '0.80'
+    assert anti_info['strand'] == '+'
+    assert anti_info['pseudoVcf'] == '1-45340305-G-A'
+    assert len(anti_info['mdVariants']) == 1
+    assert anti_info['mdVariants'][0]['gene_symbol'] == 'TOE1'
+    assert anti_info['mdVariants'][0]['refseq'] == 'NM_025077.4'
+    assert anti_info['mdVariants'][0]['c_name'] == '52+1G>A'
+    assert anti_info['mdVariants'][0]['canonical'] is True
+    assert anti_info['ensgGenes'] == []
+
+    # 3. 1-45340305-G-A viewed on TOE1 (+) (strand(+)=0.80, strand(-)=0.01 < 0.25) -> NO red alert
+    vf_toe1_305 = {'strand': '+'}
+    rec_toe1_305 = md_utilities.get_value_from_tabix_file(
+        'SpliceAI2', '/fake/spliceai2.tsv.gz', var_45340305, vf_toe1_305
+    )
+    assert isinstance(rec_toe1_305, list)
+    assert rec_toe1_305[4] == '+'
+    assert rec_toe1_305[83] == '0.80'
+    assert vf_toe1_305['_sai2_antisense'] is None
+
+
+def test_spliceai2_met_exon13_exon14_and_exon10_cases():
+    # Verified GRCh38 MET exon geometry across RefSeq isoforms:
+    # - NM_000245.4 (MANE Select): Ex10 116759391-116759490, Ex13 116771500-116771654, Ex14 116771849-116771989
+    # - NM_001127500.3: Ex10 starts 54 bp earlier (116759337-116759490); Ex11-Ex15 identical GRCh38 coords
+    # - NM_001324402.2: starts downstream (Ex14 of NM_000245.4 is Ex13 of 20), identical GRCh38 coords
+    # - NM_001324401.3: terminates upstream at 116769909 (does not cover Ex13 or Ex14)
+    met_nm_000245 = {
+        'tx_start': 116672196,
+        'tx_end': 116798386,
+        'exons': [
+            {'num': 9, 'start': 116758450, 'end': 116758620},   # c5=116758621
+            {'num': 10, 'start': 116759391, 'end': 116759490},  # c3=116759390, c5=116759491
+            {'num': 11, 'start': 116763050, 'end': 116763268},  # c3=116763049
+            {'num': 12, 'start': 116769645, 'end': 116769791},  # c5=116769792
+            {'num': 13, 'start': 116771500, 'end': 116771654},  # c3=116771499, c5=116771655
+            {'num': 14, 'start': 116771849, 'end': 116771989},  # c3=116771848, c5=116771990 (141 bp)
+            {'num': 15, 'start': 116774881, 'end': 116775111},  # c3=116774880
+        ],
+    }
+    met_nm_001127500 = {
+        'tx_start': 116672196,
+        'tx_end': 116798386,
+        'exons': [
+            {'num': 9, 'start': 116758450, 'end': 116758620},
+            {'num': 10, 'start': 116759337, 'end': 116759490},  # c3=116759336 (+54 bp), c5=116759491
+            {'num': 11, 'start': 116763050, 'end': 116763268},
+            {'num': 12, 'start': 116769645, 'end': 116769791},
+            {'num': 13, 'start': 116771500, 'end': 116771654},
+            {'num': 14, 'start': 116771849, 'end': 116771989},
+            {'num': 15, 'start': 116774881, 'end': 116775111},
+        ],
+    }
+    met_nm_001324402 = {
+        'tx_start': 116760000,
+        'tx_end': 116798386,
+        'exons': [
+            {'num': 11, 'start': 116769645, 'end': 116769791},
+            {'num': 12, 'start': 116771500, 'end': 116771654},
+            {'num': 13, 'start': 116771849, 'end': 116771989},  # c.1738G>A at 116771989
+            {'num': 14, 'start': 116774881, 'end': 116775111},
+        ],
+    }
+    met_nm_001324401 = {
+        'tx_start': 116672050,
+        'tx_end': 116769909,
+        'exons': [
+            {'num': 9, 'start': 116758450, 'end': 116758620},
+            {'num': 10, 'start': 116759391, 'end': 116759490},
+            {'num': 11, 'start': 116763050, 'end': 116763268},
+            {'num': 12, 'start': 116769645, 'end': 116769909},  # terminal exon (c5=None), ends before Ex13/14
+        ],
+    }
+    met_alt_map = {
+        'NM_001127500.3': met_nm_001127500,
+        'NM_001324402.2': met_nm_001324402,
+        'NM_001324401.3': met_nm_001324401,
+    }
+
+    # 1. MET Exon 14 last nucleotide (chr7:116771989 G>A: NM_000245.4:c.3028G>A / NM_001127500.3:c.3082G>A / NM_001324402.2:c.1738G>A)
+    pos_ex14_last = 116771989
+    row_ex14_last = _make_sai2_row('chr7', pos_ex14_last, 'G', 'A', '+', summary='0.88', overrides={
+        17: '0.88', 20: '0.90', 23: '0.02', 26: '1',                                            # DL at Ex14 c5 (116771990, +1 bp)
+        41: '0.15', 44: '0.87', 47: '0.72', 50: str(116771848 - pos_ex14_last),                 # AL at Ex14 c3
+        53: '0.62', 56: '0.08', 59: '0.70', 62: str(116771655 - pos_ex14_last),
+        65: str(116774880 - pos_ex14_last),                                                     # JG Ex13->Ex15 skip
+        68: '0.85', 71: '0.87', 74: '0.02', 77: '1', 80: str(116774880 - pos_ex14_last),        # JL Ex14->Ex15 loss
+    })
+    res_ex14_245 = md_utilities.parse_spliceai2_record(
+        row_ex14_last, pos_ex14_last, 'G', 'A', '+', met_nm_000245, 'NM_000245.4', 'c.3028G>A'
+    )
+    res_ex14_500 = md_utilities.parse_spliceai2_record(
+        row_ex14_last, pos_ex14_last, 'G', 'A', '+', met_nm_001127500, 'NM_001127500.3', 'c.3082G>A'
+    )
+    res_ex14_402 = md_utilities.parse_spliceai2_record(
+        row_ex14_last, pos_ex14_last, 'G', 'A', '+', met_nm_001324402, 'NM_001324402.2', 'c.1738G>A'
+    )
+    assert any(o['feat'] == 'Exon 14 skipping:' for o in res_ex14_245['outcomes'])
+    assert any(o['feat'] == 'Exon 14 skipping:' for o in res_ex14_500['outcomes'])
+    assert any(o['feat'] == 'Exon 13 skipping:' for o in res_ex14_402['outcomes'])
+    # Identical GRCh38 splice geometry across Ex13-15 -> yellow alert MUST stay silent ([])
+    assert md_utilities.find_spliceai2_alt_transcripts(
+        row_ex14_last, pos_ex14_last, 'G', 'A', '+', met_nm_000245, met_alt_map,
+        current_transcript='NM_000245.4', gene_symbol='MET'
+    ) == []
+
+    # 2. MET Exon 13 last nucleotide (chr7:116771654 G>A): strong splicing predicted AND yellow alert silent ([])
+    pos_ex13_last = 116771654
+    row_ex13_last = _make_sai2_row('chr7', pos_ex13_last, 'G', 'A', '+', summary='0.76', overrides={
+        17: '0.76', 20: '0.91', 23: '0.15', 26: '1',                                            # DL at Ex13 c5 (116771655, +1 bp)
+        53: '0.52', 56: '0.02', 59: '0.54', 62: str(116769792 - pos_ex13_last),
+        65: str(116771848 - pos_ex13_last),                                                     # JG Ex12->Ex14 skip
+        68: '0.74', 71: '0.91', 74: '0.17', 77: '1', 80: str(116771848 - pos_ex13_last),        # JL Ex13->Ex14 loss
+    })
+    res_ex13 = md_utilities.parse_spliceai2_record(
+        row_ex13_last, pos_ex13_last, 'G', 'A', '+', met_nm_000245, 'NM_000245.4', 'c.2887G>A'
+    )
+    assert any(o['feat'] == 'Exon 13 skipping:' for o in res_ex13['outcomes'])
+    assert md_utilities.find_spliceai2_alt_transcripts(
+        row_ex13_last, pos_ex13_last, 'G', 'A', '+', met_nm_000245, met_alt_map,
+        current_transcript='NM_000245.4', gene_symbol='MET'
+    ) == []
+
+    # 3. MET Exon 10 yellow-alert variant 7-116759337-T-A (NM_000245.4:c.2265-54T>A -> NM_001127500.3:c.2265T>A)
+    pos_ex10_337 = 116759337
+    row_ex10_337 = _make_sai2_row('chr7', pos_ex10_337, 'T', 'A', '+', summary='0.57', overrides={
+        29: '0.57', 32: '0.04', 35: '0.61', 38: '-1',                                           # AG +0.57 at 116759336 (Ex10 c3 on NM_001127500.3)
+        53: '0.59', 56: '0.04', 59: '0.63', 62: str(116758621 - pos_ex10_337), 65: '-1',        # JG +0.59 Ex9->alt Ex10
+        68: '0.35', 71: '0.90', 74: '0.54', 77: str(116758621 - pos_ex10_337),
+        80: str(116759390 - pos_ex10_337),                                                      # JL -0.35 Ex9->canon Ex10
+    })
+    res_alt_337_new = md_utilities.find_spliceai2_alt_transcripts(
+        row_ex10_337, pos_ex10_337, 'T', 'A', '+', met_nm_000245, met_alt_map,
+        current_transcript='NM_000245.4', gene_symbol='MET', other_ids=[]
+    )
+    assert [r['refseq'] for r in res_alt_337_new] == ['NM_001127500.3']
+    assert res_alt_337_new[0]['inDb'] is False
+    assert res_alt_337_new[0]['maxDelta'] == '0.59'
+    assert 'Exon 9->10' in res_alt_337_new[0]['summary']
+    assert "Exon 10 3'ss" in res_alt_337_new[0]['summary']
+
+    res_alt_337_db = md_utilities.find_spliceai2_alt_transcripts(
+        row_ex10_337, pos_ex10_337, 'T', 'A', '+', met_nm_000245, met_alt_map,
+        current_transcript='NM_000245.4', gene_symbol='MET',
+        other_ids=[{
+            'feature_id': 9001,
+            'gene_symbol': 'MET',
+            'refseq': 'NM_001127500.3',
+            'c_name': '2265T>A',
+            'canonical': False,
+            'strand': '+',
+        }]
+    )
+    assert [r['refseq'] for r in res_alt_337_db] == ['NM_001127500.3']
+    assert res_alt_337_db[0]['inDb'] is True
+    assert res_alt_337_db[0]['featureId'] == 9001
+    assert res_alt_337_db[0]['cName'] == '2265T>A'
+
+    # 4. MET Exon 10 yellow-alert variant 7-116759490-G-A (last base of Exon 10: JL -0.82 Ex10->Ex11 + JL -0.81 Ex9->alt Ex10)
+    pos_ex10_490 = 116759490
+    row_ex10_490 = _make_sai2_row('chr7', pos_ex10_490, 'G', 'A', '+', summary='0.85', overrides={
+        17: '0.85', 20: '0.92', 23: '0.07', 26: '1',                                            # DL at Ex10 c5 (116759491)
+        68: '0.82', 71: '0.90', 74: '0.08', 77: '1', 80: str(116763049 - pos_ex10_490),         # JL -0.82 Ex10->Ex11
+        69: '0.81', 72: '0.84', 75: '0.03', 78: str(116758621 - pos_ex10_490),
+        81: str(116759336 - pos_ex10_490),                                                      # JL -0.81 Ex9->alt Ex10
+    })
+    res_alt_490_new = md_utilities.find_spliceai2_alt_transcripts(
+        row_ex10_490, pos_ex10_490, 'G', 'A', '+', met_nm_000245, met_alt_map,
+        current_transcript='NM_000245.4', gene_symbol='MET', other_ids=[]
+    )
+    assert [r['refseq'] for r in res_alt_490_new] == ['NM_001127500.3']
+    assert res_alt_490_new[0]['inDb'] is False
+    assert res_alt_490_new[0]['maxDelta'] == '0.82'
+    assert 'Exon 10->11' in res_alt_490_new[0]['summary']
+
+    res_alt_490_db = md_utilities.find_spliceai2_alt_transcripts(
+        row_ex10_490, pos_ex10_490, 'G', 'A', '+', met_nm_000245, met_alt_map,
+        current_transcript='NM_000245.4', gene_symbol='MET',
+        other_ids=[{
+            'feature_id': 9002,
+            'gene_symbol': 'MET',
+            'refseq': 'NM_001127500.3',
+            'c_name': '2418G>A',
+            'canonical': False,
+            'strand': '+',
+        }]
+    )
+    assert [r['refseq'] for r in res_alt_490_db] == ['NM_001127500.3']
+    assert res_alt_490_db[0]['inDb'] is True
+    assert res_alt_490_db[0]['featureId'] == 9002
+    assert res_alt_490_db[0]['cName'] == '2418G>A'
 
 
 ## Deprecated - function managed by missense_visual API, not used in MobiDetails anymore

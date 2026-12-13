@@ -1081,6 +1081,265 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
   assert.strictEqual(splBody[2][1].color, '#FF6020', 'splicing_table SpliceAI1 0.54 -> orange');
 });
 
+// 15. annotate_spliceai2_alt_tx: ES5 strictness, valid 1-click navigation, security allowlists, XSS escaping, double-click guard & fallbacks
+runTest('annotate_spliceai2_alt_tx handles 1-click navigation, allowlists, XSS escaping, double-click guard, and errors', function() {
+  var fnStart = jsSource.indexOf('function annotate_spliceai2_alt_tx(');
+  assert.ok(fnStart !== -1, 'Could not locate annotate_spliceai2_alt_tx in md_variant.js');
+  var fnSrc = jsSource.slice(fnStart);
+
+  // Strict ES5 + zero em/en dash check on annotate_spliceai2_alt_tx
+  assert.strictEqual(/\b(let|const)\s+[A-Za-z_$]/.test(fnSrc), false, 'ES6 let/const forbidden in annotate_spliceai2_alt_tx');
+  assert.strictEqual(/=>/.test(fnSrc), false, 'ES6 arrow functions forbidden in annotate_spliceai2_alt_tx');
+  assert.strictEqual(/`/.test(fnSrc), false, 'ES6 template literals forbidden in annotate_spliceai2_alt_tx');
+  assert.strictEqual(/[\u2013\u2014]/.test(fnSrc), false, 'Em/en dashes forbidden in annotate_spliceai2_alt_tx');
+  assert.strictEqual(/\.innerHTML\b/.test(fnSrc), false, 'innerHTML forbidden in annotate_spliceai2_alt_tx');
+
+  function makeNode(tag) {
+    var node = {
+      tagName: tag,
+      nodeType: tag === '#text' ? 3 : 1,
+      className: '',
+      attrs: {},
+      style: {},
+      children: [],
+      _text: '',
+      disabled: false,
+      parentNode: null,
+      nextSibling: null,
+      get textContent() {
+        if (this.children.length) {
+          return this.children.map(function(c) { return c.textContent; }).join('');
+        }
+        return this._text;
+      },
+      set textContent(v) {
+        this.children = [];
+        this._text = String(v);
+      },
+      get firstChild() { return this.children.length ? this.children[0] : null; },
+      setAttribute: function(k, v) { this.attrs[k] = String(v); },
+      getAttribute: function(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+      appendChild: function(child) {
+        child.parentNode = this;
+        if (this.children.length) {
+          this.children[this.children.length - 1].nextSibling = child;
+        }
+        this.children.push(child);
+        return child;
+      },
+      removeChild: function(child) {
+        var idx = this.children.indexOf(child);
+        if (idx !== -1) {
+          this.children.splice(idx, 1);
+          child.parentNode = null;
+          child.nextSibling = null;
+        }
+        return child;
+      },
+      querySelector: function(sel) {
+        if (sel === '.sai2-alt-status') {
+          for (var i = 0; i < this.children.length; i++) {
+            if (this.children[i].className && this.children[i].className.indexOf('sai2-alt-status') !== -1) {
+              return this.children[i];
+            }
+          }
+        }
+        return null;
+      }
+    };
+    return node;
+  }
+
+  function createAltTxEnv(opts) {
+    opts = opts || {};
+    var li = makeNode('li');
+    var btn = makeNode('button');
+    btn.className = 'w3-button sai2-alt-annotate-btn';
+    btn.setAttribute('data-refseq', opts.refseq !== undefined ? opts.refseq : 'NM_001127500.3');
+    btn.setAttribute('data-url', opts.endpointUrl !== undefined ? opts.endpointUrl : '/spliceai2_create_alt_tx');
+    btn.setAttribute('data-csrf', opts.csrf !== undefined ? opts.csrf : 'csrf_tok_123');
+    btn.setAttribute('data-gene-url', opts.geneUrl !== undefined ? opts.geneUrl : '/gene/MET');
+    var statusSpan = makeNode('span');
+    statusSpan.className = 'sai2-alt-status w3-small';
+    li.appendChild(btn);
+    li.appendChild(statusSpan);
+
+    var domById = {};
+    if (opts.ghgvs !== null) {
+      var ghgvsEl = makeNode('span');
+      ghgvsEl.textContent = opts.ghgvs !== undefined ? opts.ghgvs : 'NC_000007.14:g.116759337T>A';
+      domById.hgvs_strict_genomic_hg38 = ghgvsEl;
+    }
+    if (opts.geneSymbol !== null) {
+      var geneEl = makeNode('span');
+      if (opts.nestedGeneEm) {
+        var wsBefore = makeNode('#text');
+        wsBefore.textContent = '  \n ';
+        var emEl = makeNode('em');
+        emEl.textContent = opts.geneSymbol !== undefined ? opts.geneSymbol : 'MET';
+        var wsAfter = makeNode('#text');
+        wsAfter.textContent = ' \t ';
+        geneEl.appendChild(wsBefore);
+        geneEl.appendChild(emEl);
+        geneEl.appendChild(wsAfter);
+      }
+      else {
+        geneEl.textContent = opts.geneSymbol !== undefined ? opts.geneSymbol : 'MET';
+      }
+      domById.gene_symbol = geneEl;
+    }
+
+    var ajaxCalls = [];
+    var assignedUrls = [];
+    var loaderCalls = 0;
+    var pendingHandlers = [];
+
+    function mockJq(sel) {
+      return { length: 0, text: function() { return ''; } };
+    }
+    mockJq.ajax = function(reqOpts) {
+      ajaxCalls.push(reqOpts);
+      var entry = { doneCb: null, failCb: null };
+      pendingHandlers.push(entry);
+      var deferred = {
+        done: function(cb) { entry.doneCb = cb; return deferred; },
+        fail: function(cb) { entry.failCb = cb; return deferred; }
+      };
+      return deferred;
+    };
+
+    var sandbox = {
+      $: mockJq,
+      JSON: JSON,
+      String: String,
+      document: {
+        getElementById: function(id) { return domById[id] || null; },
+        createElement: function(tag) { return makeNode(tag); },
+        createTextNode: function(txt) {
+          var t = makeNode('#text');
+          t.textContent = String(txt);
+          return t;
+        }
+      },
+      window: {
+        location: {
+          assign: function(url) { assignedUrls.push(url); }
+        }
+      },
+      show_loader: function() { loaderCalls += 1; }
+    };
+    vm.runInNewContext(fnSrc, sandbox);
+    return {
+      btn: btn,
+      statusSpan: statusSpan,
+      ajaxCalls: ajaxCalls,
+      assignedUrls: assignedUrls,
+      pendingHandlers: pendingHandlers,
+      getLoaderCalls: function() { return loaderCalls; },
+      invoke: function() { sandbox.annotate_spliceai2_alt_tx(btn); }
+    };
+  }
+
+  // Case A: Valid navigation + inline spinner + double-click guard + nested <em>MET</em> whitespace trimming
+  var envA = createAltTxEnv({ nestedGeneEm: true, ghgvs: '  NC_000007.14:g.116759337T>A \n ' });
+  envA.invoke();
+  assert.strictEqual(envA.btn.disabled, true, 'Button disabled immediately on click');
+  assert.strictEqual(envA.ajaxCalls.length, 1, 'One AJAX POST fired');
+  assert.strictEqual(envA.ajaxCalls[0].type, 'POST');
+  assert.strictEqual(envA.ajaxCalls[0].url, '/spliceai2_create_alt_tx');
+  assert.strictEqual(envA.ajaxCalls[0].headers['X-CSRFToken'], 'csrf_tok_123');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(envA.ajaxCalls[0].data)), {
+    variant_ghgvs: 'NC_000007.14:g.116759337T>A',
+    gene_symbol: 'MET',
+    refseq: 'NM_001127500.3'
+  });
+  assert.strictEqual(envA.statusSpan.children[0].tagName, 'i', 'Inline spinner icon added');
+  assert.ok(envA.statusSpan.children[0].className.indexOf('fa-spinner') !== -1);
+  // Double-click while in-flight must be ignored
+  envA.invoke();
+  assert.strictEqual(envA.ajaxCalls.length, 1, 'Double-click ignored while disabled');
+  // Resolve with valid URL
+  envA.pendingHandlers[0].doneCb({
+    mobidetails_id: 9001,
+    url: '/api/variant/9001/browser/',
+    label: 'NM_001127500.3(MET):c.2265T>A',
+    already_exists: false
+  });
+  assert.strictEqual(envA.btn.style.display, 'none', 'Button hidden after valid redirect');
+  assert.strictEqual(envA.statusSpan.children.length, 1);
+  assert.strictEqual(envA.statusSpan.children[0].tagName, 'a');
+  assert.strictEqual(envA.statusSpan.children[0].getAttribute('href'), '/api/variant/9001/browser/');
+  assert.strictEqual(envA.statusSpan.children[0].textContent, 'NM_001127500.3(MET):c.2265T>A');
+  assert.strictEqual(envA.getLoaderCalls(), 1, 'show_loader called once before navigation');
+  assert.deepStrictEqual(envA.assignedUrls, ['/api/variant/9001/browser/']);
+
+  // Case B: Open-redirect / javascript: / non-positive variant ID URL rejection
+  var badUrls = [
+    'javascript:alert(1)',
+    '//evil.com/api/variant/9001/browser/',
+    'https://evil.com/api/variant/9001/browser/',
+    '/api/variant/9001/browser/?next=evil',
+    '/api/variant/9001/cli/',
+    '/api/variant/0/browser/',
+    '/api/variant/00/browser/',
+    '/api/variant/-1/browser/'
+  ];
+  badUrls.forEach(function(badUrl) {
+    var envB = createAltTxEnv();
+    envB.invoke();
+    envB.pendingHandlers[0].doneCb({ mobidetails_id: 9001, url: badUrl, label: 'evil' });
+    assert.deepStrictEqual(envB.assignedUrls, [], 'Blocked navigation to unsafe URL: ' + badUrl);
+    assert.strictEqual(envB.btn.disabled, false, 'Button re-enabled after unsafe URL rejection');
+    var links = envB.statusSpan.children.filter(function(c) { return c.tagName === 'a'; });
+    assert.strictEqual(links.length, 1, 'Only safe fallback gene link rendered');
+    assert.strictEqual(links[0].getAttribute('href'), '/gene/MET');
+  });
+
+  // Case C: XSS payload in mobidetails_error escaped strictly via textContent (.done and .fail)
+  var xssPayload = '<img src=x onerror=alert(1)>';
+  var envC1 = createAltTxEnv({ geneUrl: 'javascript:alert(2)' });
+  envC1.invoke();
+  envC1.pendingHandlers[0].doneCb({ mobidetails_error: xssPayload });
+  assert.strictEqual(envC1.btn.disabled, false);
+  assert.strictEqual(envC1.statusSpan.children.length, 1, 'Unsafe data-gene-url rejected');
+  assert.strictEqual(envC1.statusSpan.children[0].tagName, 'span');
+  assert.strictEqual(envC1.statusSpan.children[0].textContent, xssPayload);
+
+  var envC2 = createAltTxEnv();
+  envC2.invoke();
+  envC2.pendingHandlers[0].failCb({ responseJSON: { mobidetails_error: xssPayload } });
+  assert.strictEqual(envC2.btn.disabled, false, 'Button re-enabled on .fail responseJSON');
+  assert.strictEqual(envC2.statusSpan.children[0].textContent, xssPayload);
+  assert.strictEqual(envC2.statusSpan.children[2].getAttribute('href'), '/gene/MET');
+
+  // Case D: .fail with JSON responseText and malformed non-JSON responseText
+  var envD1 = createAltTxEnv();
+  envD1.invoke();
+  envD1.pendingHandlers[0].failCb({ responseText: JSON.stringify({ mobidetails_error: 'VV offline' }) });
+  assert.strictEqual(envD1.btn.disabled, false);
+  assert.strictEqual(envD1.statusSpan.children[0].textContent, 'VV offline');
+
+  var envD2 = createAltTxEnv();
+  envD2.invoke();
+  envD2.pendingHandlers[0].failCb({ responseText: '<html>502</html>' });
+  assert.strictEqual(envD2.btn.disabled, false);
+  assert.ok(envD2.statusSpan.children[0].textContent.indexOf('Annotation failed on NM_001127500.3') !== -1);
+
+  // Case E: Missing DOM element fallback & unsafe data-url endpoint rejection
+  var envE1 = createAltTxEnv({ ghgvs: null });
+  envE1.invoke();
+  assert.strictEqual(envE1.ajaxCalls.length, 0, 'No AJAX sent when #hgvs_strict_genomic_hg38 missing');
+  assert.strictEqual(envE1.btn.disabled, false);
+  assert.ok(envE1.statusSpan.children[0].textContent.indexOf('missing variant parameters') !== -1);
+  assert.strictEqual(envE1.statusSpan.children[2].getAttribute('href'), '/gene/MET');
+
+  var envE2 = createAltTxEnv({ endpointUrl: '//evil.com/steal' });
+  envE2.invoke();
+  assert.strictEqual(envE2.ajaxCalls.length, 0, 'Protocol-relative data-url rejected');
+  assert.strictEqual(envE2.btn.disabled, false);
+});
+
 console.log('All ' + passed + ' SpliceAI2 A/C/G/T Node.js tests passed!');
+
 
 

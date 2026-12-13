@@ -19,7 +19,7 @@
 	unlink igv.min.js.map
 	ln -s igv.${VERSION}.min.js.map igv.min.js.map
 	-->
-	<script src="{{ url_for('static', filename='javascript/md_variant.js') }}?20261213a" type="text/javascript"></script>
+	<script src="{{ url_for('static', filename='javascript/md_variant.js') }}?20261213b" type="text/javascript"></script>
 {% endblock %}
 {% block content %}
 	<!--left menu (hidden at first)-->
@@ -1396,7 +1396,7 @@
 								{% if alt.isCanonical and internal_data.admin.mappedCanonical == alt.refseq %}
 									<button type="button" class="w3-button w3-tiny w3-blue w3-round" style="margin-left:4px;padding:2px 8px;" onclick="if ($('#annnotation_launcher').is(':visible')) { this.disabled = true; $('#annnotation_launcher').trigger('click'); } if ($('#result_display').length) { $('html, body').animate({scrollTop: Math.max(0, $('#result_display').offset().top - 120)}, 300); }">Annotate canonical</button>
 								{% else %}
-									<a href="{{ url_for('md.gene', gene_symbol=external_data.gene.symbol) }}" target="_blank" rel="noopener noreferrer" class="w3-small" style="margin-left:4px;" title="Open {{ external_data.gene.symbol }} gene page to annotate on {{ alt.refseq }}">(Annotate via MD {{ external_data.gene.symbol }} page)</a>
+									<button type="button" class="w3-button w3-tiny w3-blue w3-round sai2-alt-annotate-btn" style="margin-left:4px;padding:2px 8px;" data-refseq="{{ alt.refseq }}" data-url="{{ url_for('ajax.spliceai2_create_alt_tx') }}" data-csrf="{{ csrf_token() }}" data-gene-url="{{ url_for('md.gene', gene_symbol=external_data.gene.symbol) }}" title="Annotate this variant directly on {{ alt.refseq }}" onclick="annotate_spliceai2_alt_tx(this);">Annotate on {{ alt.refseq }}</button><span class="sai2-alt-status w3-small" style="margin-left:6px;"></span>
 								{% endif %}
 							{% endif %}
 						</li>
