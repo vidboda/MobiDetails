@@ -1339,7 +1339,199 @@ runTest('annotate_spliceai2_alt_tx handles 1-click navigation, allowlists, XSS e
   assert.strictEqual(envE2.btn.disabled, false);
 });
 
+// 16. 1D Sites (ALT) hollow abolition-circle rule (Rule A), wt_x alignment, raw tooltip, colocalized gain+loss, and SVG export
+runTest('1D Sites (ALT) abolition-circle rule handles strong-site collapse, boundaries, noise, colocalized gain+loss, and SVG export', function() {
+  function extractSiteGroups(svgStr) {
+    var re = /<g class="sai2-arc-grp sai2-interactive" data-oids="([^"]*)" data-tip="([^"]*)">([\s\S]*?)<\/g>/g;
+    var groups = [];
+    var m;
+    while ((m = re.exec(svgStr)) !== null) {
+      if (m[2].indexOf('1D ') === 0) {
+        groups.push({ oids: m[1], tip: m[2], body: m[3] });
+      }
+    }
+    return groups;
+  }
+
+  function findGroupByPos(groups, pos) {
+    var needle = ':' + pos.toLocaleString() + ')';
+    return groups.filter(function(g) { return g.tip.indexOf(needle) !== -1; });
+  }
+
+  function parseWtLineX(body) {
+    var m = body.match(/<line x1="([0-9.-]+)" y1="292" x2="([0-9.-]+)" y2="[0-9.-]+" stroke="[^"]+" stroke-opacity="0\.65" stroke-width="1\.6" stroke-dasharray="2\.5,2"\/>/);
+    if (!m) {
+      return null;
+    }
+    assert.strictEqual(m[1], m[2], 'WT dashed line must be vertical');
+    return parseFloat(m[1]);
+  }
+
+  function parseAltBarX(body) {
+    var m = body.match(/<line x1="([0-9.-]+)" y1="292" x2="([0-9.-]+)" y2="[0-9.-]+" stroke="[^"]+" stroke-width="2\.2"\/>/);
+    if (!m) {
+      return null;
+    }
+    assert.strictEqual(m[1], m[2], 'ALT solid bar must be vertical');
+    return parseFloat(m[1]);
+  }
+
+  function parseCircle(body) {
+    var m = body.match(/<circle cx="([0-9.-]+)" cy="([0-9.-]+)" r="2\.6" fill="#ffffff" stroke="(#[0-9a-fA-F]+)" stroke-width="1\.6"\/>/);
+    if (!m) {
+      return null;
+    }
+    return { cx: parseFloat(m[1]), cy: parseFloat(m[2]), stroke: m[3] };
+  }
+
+  var h = createHarness({ scale: 'genomic' });
+  var sites = [
+    // Group 1: Strong-site abolition (ref >= 0.50 -> alt <= 0.05)
+    { pos: 110, type: 'acc', ref: 0.83, alt: 0.03, oids: ['o1'] },   // MET AL
+    { pos: 120, type: 'acc', ref: 0.70, alt: 0.04, oids: ['o2'] },   // SMCHD1 AL
+    { pos: 130, type: 'don', ref: 0.50, alt: 0.05, oids: ['o3'] },   // exact boundary
+    // Group 2: Boundary exclusions (MUST draw solid ALT bar, wt_x = sx - 2.5, NO circle)
+    { pos: 140, type: 'don', ref: 0.50, alt: 0.051, oids: ['o4'] },  // alt > 0.05
+    { pos: 150, type: 'don', ref: 0.49, alt: 0.05, oids: ['o5'] },   // ref < 0.50
+    { pos: 160, type: 'acc', ref: 0.15, alt: 0.04, oids: ['o6'] },   // weak site drop
+    { pos: 170, type: 'acc', ref: 0.10, alt: 0.03, oids: ['o7'] },   // exact 0.03, ref < 0.50
+    { pos: 180, type: 'don', ref: 0.92, alt: 0.07, oids: ['o8'] },   // strong residual donor
+    // Group 3: Legacy < 0.03 abolition boundary
+    { pos: 190, type: 'acc', ref: 0.10, alt: 0.029, oids: ['o9'] },  // delta = -0.071 <= -0.05
+    { pos: 195, type: 'don', ref: 0.08, alt: 0.00, oids: ['o10'] },  // complete 0.00 loss
+    // Group 4: Gains and silent sub-0.03 noise (MUST NEVER draw circle)
+    { pos: 210, type: 'acc', ref: 0.00, alt: 0.04, oids: ['o11'] },  // weak gain (delta +0.04 < 0.05)
+    { pos: 220, type: 'don', ref: 0.00, alt: 0.05, oids: ['o12'] },  // gain at 0.05 (delta +0.05)
+    { pos: 230, type: 'acc', ref: 0.02, alt: 0.02, oids: ['o13'] },  // silent noise delta=0
+    { pos: 240, type: 'acc', ref: 0.02, alt: 0.01, oids: ['o14'] },  // silent noise delta=-0.01
+    // Group 5: Colocalized gain + abolished loss at identical pos=200
+    { pos: 200, type: 'don', ref: 0.00, alt: 0.45, oids: ['o15'] },
+    { pos: 200, type: 'don', ref: 0.83, alt: 0.03, oids: ['l1', 'o15'] }
+  ];
+
+  var data = {
+    chrom: 'chr7', pos: 200, ref: 'G', alt: 'A', strand: '+', cName: 'c.2364G>A',
+    autoRegion: [100, 260], fullRegion: [100, 260],
+    exons: [
+      { num: 10, start: 105, end: 250, cds: true }
+    ],
+    outcomes: [], altJxns: [], refJxns: [],
+    sites1D: sites
+  };
+  h.ctx.init_spliceai2_visual(data);
+  var svgStr = h.elements.sai2_svg.innerHTML;
+  var groups = extractSiteGroups(svgStr);
+  assert.strictEqual(groups.length, sites.length, 'Expected one SVG <g> per 1D site');
+
+  // Helper to compute exact sx for a genomic position using renderer scale
+  var xOf = h.ctx.build_spliceai2_scale(
+    h.ctx.sai2_state, h.ctx.sai2_state.view_min, h.ctx.sai2_state.view_max,
+    h.ctx.SAI2_X_LEFT, h.ctx.SAI2_X_RIGHT, false
+  );
+  function expectedSx(pos) {
+    return parseFloat(xOf(pos).toFixed(1));
+  }
+
+  // Group 1 assertions: hollow circle, zero ALT bar, centered wt_x === sx, raw tooltip untouched
+  [
+    { pos: 110, col: '#b91c1c', tipFrag: 'from 0.83 to 0.03 (\u0394 -0.80)' },
+    { pos: 120, col: '#b91c1c', tipFrag: 'from 0.70 to 0.04 (\u0394 -0.66)' },
+    { pos: 130, col: '#15803d', tipFrag: 'from 0.50 to 0.05 (\u0394 -0.45)' }
+  ].forEach(function(tc) {
+    var gs = findGroupByPos(groups, tc.pos);
+    assert.strictEqual(gs.length, 1);
+    var g = gs[0];
+    var sx = expectedSx(tc.pos);
+    var circ = parseCircle(g.body);
+    assert.ok(circ !== null, 'Expected hollow circle at pos ' + tc.pos);
+    assert.strictEqual(circ.cx, sx, 'Circle cx must align with sx at pos ' + tc.pos);
+    assert.strictEqual(circ.cy, 290.0, 'Circle cy must be s_base - 2 = 290.0');
+    assert.strictEqual(circ.stroke, tc.col, 'Circle stroke must match site color');
+    assert.strictEqual(parseAltBarX(g.body), null, 'Abolished site must NOT draw ALT bar at pos ' + tc.pos);
+    assert.strictEqual(parseWtLineX(g.body), sx, 'WT dashed bar must center on hollow circle at pos ' + tc.pos);
+    assert.ok(g.tip.indexOf(tc.tipFrag) !== -1, 'Raw tooltip must preserve exact scores: ' + tc.tipFrag);
+    assert.strictEqual(g.tip.indexOf('to 0.00'), -1, 'Tooltip must never forge 0.00');
+  });
+
+  // Group 2 assertions: boundary exclusions keep solid ALT bar at sx, wt_x = sx - 2.5, NO circle
+  [140, 150, 160, 170, 180].forEach(function(pos) {
+    var gs = findGroupByPos(groups, pos);
+    assert.strictEqual(gs.length, 1);
+    var g = gs[0];
+    var sx = expectedSx(pos);
+    var expWtX = parseFloat((xOf(pos) - 2.5).toFixed(1));
+    assert.strictEqual(parseCircle(g.body), null, 'Boundary exclusion must NOT draw circle at pos ' + pos);
+    assert.strictEqual(parseAltBarX(g.body), sx, 'Boundary exclusion must draw solid ALT bar at sx for pos ' + pos);
+    assert.strictEqual(parseWtLineX(g.body), expWtX, 'WT dashed bar must shift to sx - 2.5 at pos ' + pos);
+  });
+
+  // Group 3 assertions: legacy < 0.03 abolition
+  [190, 195].forEach(function(pos) {
+    var gs = findGroupByPos(groups, pos);
+    assert.strictEqual(gs.length, 1);
+    var g = gs[0];
+    var sx = expectedSx(pos);
+    var circ = parseCircle(g.body);
+    assert.ok(circ !== null, 'Legacy <0.03 loss must draw hollow circle at pos ' + pos);
+    assert.strictEqual(circ.cx, sx);
+    assert.strictEqual(parseAltBarX(g.body), null, 'Legacy <0.03 loss must NOT draw ALT bar at pos ' + pos);
+    assert.strictEqual(parseWtLineX(g.body), sx, 'Legacy <0.03 loss WT bar must center at sx for pos ' + pos);
+  });
+
+  // Group 4 assertions: gains and silent sub-0.03 noise
+  // 0.00 -> 0.04: solid ALT bar at sx, NO WT bar, NO circle
+  var g210 = findGroupByPos(groups, 210)[0];
+  assert.strictEqual(parseCircle(g210.body), null, 'Gain 0.00->0.04 must never draw circle');
+  assert.strictEqual(parseAltBarX(g210.body), expectedSx(210));
+  assert.strictEqual(parseWtLineX(g210.body), null, 'Gain delta +0.04 < 0.05 must not draw WT bar');
+
+  // 0.00 -> 0.05: solid ALT bar at sx, WT bar at sx - 2.5, NO circle
+  var g220 = findGroupByPos(groups, 220)[0];
+  assert.strictEqual(parseCircle(g220.body), null, 'Gain 0.00->0.05 must never draw circle');
+  assert.strictEqual(parseAltBarX(g220.body), expectedSx(220));
+  assert.strictEqual(parseWtLineX(g220.body), parseFloat((xOf(220) - 2.5).toFixed(1)));
+
+  // 0.02 -> 0.02 and 0.02 -> 0.01: silent sub-0.03 noise -> NO bar, NO WT, NO circle
+  [230, 240].forEach(function(pos) {
+    var gNoise = findGroupByPos(groups, pos)[0];
+    assert.strictEqual(parseCircle(gNoise.body), null, 'Silent sub-0.03 noise must NOT draw circle at pos ' + pos);
+    assert.strictEqual(parseAltBarX(gNoise.body), null, 'Silent sub-0.03 noise must NOT draw ALT bar at pos ' + pos);
+    assert.strictEqual(parseWtLineX(gNoise.body), null, 'Silent sub-0.03 noise must NOT draw WT bar at pos ' + pos);
+  });
+
+  // Group 5 assertions: colocalized gain (0.00 -> 0.45) + abolished loss (0.83 -> 0.03) at pos=200
+  var g200 = findGroupByPos(groups, 200);
+  assert.strictEqual(g200.length, 2, 'Expected two distinct <g> nodes for colocalized gain + loss');
+  var sx200 = expectedSx(200);
+  var gainGrp = g200[0];
+  var lossGrp = g200[1];
+  assert.strictEqual(gainGrp.oids, 'o15');
+  assert.strictEqual(parseCircle(gainGrp.body), null, 'Colocalized gain must NOT draw circle');
+  assert.strictEqual(parseAltBarX(gainGrp.body), sx200, 'Colocalized gain draws solid ALT bar at sx');
+  assert.strictEqual(parseWtLineX(gainGrp.body), parseFloat((xOf(200) - 2.5).toFixed(1)));
+
+  assert.strictEqual(lossGrp.oids, 'l1,o15');
+  var lossCirc = parseCircle(lossGrp.body);
+  assert.ok(lossCirc !== null, 'Colocalized abolished loss draws hollow circle');
+  assert.strictEqual(lossCirc.cx, sx200);
+  assert.strictEqual(lossCirc.cy, 290.0);
+  assert.strictEqual(parseAltBarX(lossGrp.body), null, 'Colocalized abolished loss must NOT draw ALT bar');
+  assert.strictEqual(parseWtLineX(lossGrp.body), sx200, 'Colocalized abolished loss centers WT bar on circle');
+  assert.ok(lossGrp.tip.indexOf('from 0.83 to 0.03 (\u0394 -0.80)') !== -1);
+
+  // Group 6 assertions: SVG export preserves hollow circle and raw tooltip
+  h.ctx.download_spliceai2_svg();
+  var exported = h.getLastExportedSvg();
+  assert.ok(exported !== null, 'download_spliceai2_svg should serialize cloned SVG');
+  var expSx110 = expectedSx(110).toFixed(1);
+  assert.ok(
+    exported.innerHTML.indexOf('<circle cx="' + expSx110 + '" cy="290.0" r="2.6" fill="#ffffff" stroke="#b91c1c" stroke-width="1.6"/>') !== -1,
+    'Exported SVG must retain MET hollow abolition circle'
+  );
+  assert.ok(
+    exported.innerHTML.indexOf('from 0.83 to 0.03 (\u0394 -0.80)') !== -1,
+    'Exported SVG must retain exact raw 0.83 -> 0.03 tooltip'
+  );
+});
+
 console.log('All ' + passed + ' SpliceAI2 A/C/G/T Node.js tests passed!');
-
-
-

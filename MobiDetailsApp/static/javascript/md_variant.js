@@ -3508,18 +3508,21 @@ function render_spliceai2_sashimi() {
     );
     svg_parts.push('<g class="sai2-arc-grp sai2-interactive" data-oids="' + oids_attr + '" data-tip="' + site_tip + '">');
     svg_parts.push('<rect x="' + (sx - 6).toFixed(1) + '" y="' + s_top + '" width="12" height="' + (s_height + 4) + '" fill="transparent"/>');
+    // hollow circle on complete loss (<0.03) or >=99.9% linear collapse of a strong site (ref>=0.50 -> alt<=0.05)
+    var is_abolished = delta_val <= -0.05 && (site.alt < 0.03 || (site.alt <= 0.05 && site.ref >= 0.50));
+    var has_alt_bar = !is_abolished && site.alt >= 0.03;
     if (Math.abs(delta_val) >= 0.05) {
-      var wt_x = site.alt >= 0.03 ? (sx - 2.5) : sx;
+      var wt_x = has_alt_bar ? (sx - 2.5) : sx;
       var wt_y = s_base - site.ref * s_height;
       svg_parts.push('<line x1="' + wt_x.toFixed(1) + '" y1="' + s_base + '" x2="' + wt_x.toFixed(1) + '" y2="' + wt_y.toFixed(1) + '" stroke="' + site_col + '" stroke-opacity="0.65" stroke-width="1.6" stroke-dasharray="2.5,2"/>');
       svg_parts.push('<line x1="' + (wt_x - 2.2).toFixed(1) + '" y1="' + wt_y.toFixed(1) + '" x2="' + (wt_x + 2.2).toFixed(1) + '" y2="' + wt_y.toFixed(1) + '" stroke="' + site_col + '" stroke-opacity="0.75" stroke-width="1.4"/>');
     }
-    if (site.alt >= 0.03) {
-      svg_parts.push('<line x1="' + sx.toFixed(1) + '" y1="' + s_base + '" x2="' + sx.toFixed(1) + '" y2="' + (s_base - site.alt * s_height).toFixed(1) + '" stroke="' + site_col + '" stroke-width="2.2"/>');
-    }
-    else if (delta_val <= -0.05) {
-      // hollow circle at 0.0 makes complete splice-site loss unmistakable
+    if (is_abolished) {
+      // hollow circle at 0.0 makes complete or near-complete splice-site abolition unmistakable
       svg_parts.push('<circle cx="' + sx.toFixed(1) + '" cy="' + (s_base - 2).toFixed(1) + '" r="2.6" fill="#ffffff" stroke="' + site_col + '" stroke-width="1.6"/>');
+    }
+    else if (has_alt_bar) {
+      svg_parts.push('<line x1="' + sx.toFixed(1) + '" y1="' + s_base + '" x2="' + sx.toFixed(1) + '" y2="' + (s_base - site.alt * s_height).toFixed(1) + '" stroke="' + site_col + '" stroke-width="2.2"/>');
     }
     svg_parts.push('</g>');
   }
