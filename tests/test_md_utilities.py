@@ -3002,6 +3002,255 @@ def test_parse_spliceai2_record_scientific_calibration():
     assert unm_ex2_acc.get('unmeasured') is True
     assert 'o1' not in unm_ex2_acc['oids']
 
+
+def test_parse_spliceai2_record_rule4_uncovered_top1d():
+    # 1. Exact LRBA-like minus-strand giant-intron benchmark (chr4:151014764 C>T, -, NM_001364905.1):
+    # DG +0.47 (-2) + DL -0.31 (-338) with downstream canonical acceptor >32.7 kb away
+    # plus unrelated Boundary-crossing junction (+0.12) upstream of transcript
+    vv_lrba = {
+        'tx_start': 150900000,
+        'tx_end': 151015000,
+        'exons': [
+            {'num': 1, 'start': 151014427, 'end': 151015000},  # c5=151014426
+            {'num': 2, 'start': 150950000, 'end': 150950150},  # c3=150950151 (>64 kb intron)
+            {'num': 3, 'start': 150900000, 'end': 150900150},
+        ]
+    }
+    pos_lrba = 151014764
+    row_lrba = _make_sai2_row('chr4', pos_lrba, 'C', 'T', '-', summary='0.47', overrides={
+        5: '0.47', 8: '0.03', 11: '0.50', 14: '-2',            # DG +0.47 at 151014762 (Ex1 5'ss, -336 bp)
+        17: '0.31', 20: '0.65', 23: '0.35', 26: '-338',        # DL -0.31 at Ex1 canonical c5 (151014426)
+        53: '0.12', 56: '0.01', 59: '0.13',                    # minor unrelated Boundary-crossing JG (+0.12)
+        62: str(151015500 - pos_lrba), 65: str(151014900 - pos_lrba),
+    })
+    res_lrba = md_utilities.parse_spliceai2_record(
+        row_lrba, pos_lrba, 'C', 'T', '-', vv_lrba, 'NM_001364905.1'
+    )
+    assert res_lrba is not None
+    assert len(res_lrba['outcomes']) == 2
+    assert [o['id'] for o in res_lrba['outcomes']] == ['o2', 'o1']
+    assert [o['id'] for o in res_lrba['plotData']['outcomes']] == ['o2', 'o1']
+    r4_lrba = res_lrba['outcomes'][0]
+    assert r4_lrba['feat'] == '1D Donor gain:'
+    assert r4_lrba['jDelta'] == '-'
+    assert r4_lrba['sDelta'] == '+0.47'
+    assert r4_lrba['sSub'] == '(DG, -2)'
+    assert "(Exon 1 5'ss, -336 bp)" in r4_lrba['desc']
+    assert '(partner canonical acceptor beyond +/-32.7 kb window - 2D junction not assessable)' in r4_lrba['desc']
+    assert res_lrba['outcomes'][1]['feat'] == 'Boundary-crossing junction:'
+    assert res_lrba['outcomes'][1]['jDelta'] == '+0.12'
+    s_dg_lrba = [s for s in res_lrba['sites1D'] if s['type'] == 'don' and s['pos'] == 151014762][0]
+    assert s_dg_lrba['oids'] == ['o2']
+    ex_nums_lrba = [e['num'] for e in res_lrba['exons']]
+    assert 1 in ex_nums_lrba and 2 in ex_nums_lrba
+    assert res_lrba['plotData']['coreRegion'][0] <= 151014762 <= res_lrba['plotData']['coreRegion'][1]
+
+    # 2. Negative tests: Rule 4 must NOT double-emit when top_1d is already covered by Rule 1, 2, 2f, or 3
+    vv_std = {
+        'tx_start': 1000,
+        'tx_end': 5100,
+        'exons': [
+            {'num': 1, 'start': 1000, 'end': 1100},  # c5=1101
+            {'num': 2, 'start': 2500, 'end': 2600},  # c3=2499, c5=2601
+            {'num': 3, 'start': 5000, 'end': 5100},  # c3=4999
+        ]
+    }
+    # Rule 1 (PE) covers DG +0.62 at j_dn['dPos']
+    pos_pe = 1800
+    row_cov_pe = _make_sai2_row('chr1', pos_pe, 'A', 'G', '+', summary='0.62', overrides={
+        5: '0.62', 8: '0.01', 11: '0.63', 14: '0',
+        53: '0.50', 56: '0.01', 59: '0.51', 62: str(1101 - pos_pe), 65: str(1700 - pos_pe),
+        54: '0.58', 57: '0.01', 60: '0.59', 63: '0', 66: str(2499 - pos_pe),
+    })
+    res_cov_pe = md_utilities.parse_spliceai2_record(row_cov_pe, pos_pe, 'A', 'G', '+', vv_std, 'NM_000900.1')
+    assert [o['feat'] for o in res_cov_pe['outcomes']] == ['Cryptic exon (Exon 1-Exon 2):']
+
+    # Rule 2 (JG) covers AG +0.55 at cryptic 3'ss
+    pos_jg = 2484
+    row_cov_jg = _make_sai2_row('chr1', pos_jg, 'T', 'G', '+', summary='0.55', overrides={
+        29: '0.55', 32: '0.02', 35: '0.57', 38: '0',
+        53: '0.50', 56: '0.02', 59: '0.52', 62: str(1101 - pos_jg), 65: '0',
+    })
+    res_cov_jg = md_utilities.parse_spliceai2_record(row_cov_jg, pos_jg, 'T', 'G', '+', vv_std, 'NM_000900.1')
+    assert [o['feat'] for o in res_cov_jg['outcomes']] == ["Cryptic 3'ss (Exon 2, +15 bp):"]
+
+    # Rule 2f (Exon skipping) covers DL -0.70 on skipped Ex2 without any JL
+    pos_skip = 2601
+    row_cov_skip = _make_sai2_row('chr1', pos_skip, 'G', 'A', '+', summary='0.70', overrides={
+        17: '0.70', 20: '0.90', 23: '0.20', 26: '0',
+        53: '0.55', 56: '0.01', 59: '0.56', 62: str(1101 - pos_skip), 65: str(4999 - pos_skip),
+    })
+    res_cov_skip = md_utilities.parse_spliceai2_record(row_cov_skip, pos_skip, 'G', 'A', '+', vv_std, 'NM_000900.1')
+    assert [o['feat'] for o in res_cov_skip['outcomes']] == ['Exon 2 skipping:']
+
+    # Rule 3 (emitted JL) covers DL -0.65 at Ex1 c5
+    pos_jl = 1101
+    row_cov_jl = _make_sai2_row('chr1', pos_jl, 'G', 'A', '+', summary='0.65', overrides={
+        17: '0.65', 20: '0.92', 23: '0.27', 26: '0',
+        68: '0.52', 71: '0.90', 74: '0.38', 77: '0', 80: str(2499 - pos_jl),
+    })
+    res_cov_jl = md_utilities.parse_spliceai2_record(row_cov_jl, pos_jl, 'G', 'A', '+', vv_std, 'NM_000900.1')
+    assert [o['feat'] for o in res_cov_jl['outcomes']] == ['Canonical loss (Exon 1->Exon 2):']
+
+    # 3. Symmetric + strand giant intron acceptor (AL -0.55, unique l2 prepended over l1 -0.30)
+    # and weaker uncovered AG +0.25 appended after stronger l1 -0.65
+    vv_giant_p = {
+        'tx_start': 1000,
+        'tx_end': 62100,
+        'exons': [
+            {'num': 1, 'start': 1000, 'end': 1100},    # c5=1101
+            {'num': 2, 'start': 61101, 'end': 61200},  # c3=61100 (>60 kb intron), c5=61201
+            {'num': 3, 'start': 62000, 'end': 62100},  # c3=61999
+        ]
+    }
+    pos_al = 61100
+    row_al = _make_sai2_row('chr2', pos_al, 'A', 'G', '+', summary='0.55', overrides={
+        41: '0.55', 44: '0.90', 47: '0.35', 50: '0',   # AL -0.55 at Ex2 c3 (Ex1 c5 >32.7 kb away)
+        68: '0.30', 71: '0.85', 74: '0.55', 77: str(61201 - pos_al), 80: str(61999 - pos_al),  # Ex2->Ex3 JL (l1)
+    })
+    res_al = md_utilities.parse_spliceai2_record(row_al, pos_al, 'A', 'G', '+', vv_giant_p, 'NM_000901.1')
+    assert [o['id'] for o in res_al['outcomes']] == ['l2', 'l1']
+    assert res_al['outcomes'][0]['feat'] == '1D Acceptor loss:'
+    assert "(Exon 2 canonical 3'ss)" in res_al['outcomes'][0]['desc']
+    assert '(partner canonical donor beyond +/-32.7 kb window - 2D junction not assessable)' in res_al['outcomes'][0]['desc']
+
+    row_ag_weak = _make_sai2_row('chr2', pos_al, 'A', 'G', '+', summary='0.25', overrides={
+        29: '0.25', 32: '0.01', 35: '0.26', 38: '-15',  # AG +0.25 at Ex2 3'ss (+15 bp), weaker than l1 (-0.65)
+        68: '0.65', 71: '0.90', 74: '0.25', 77: str(61201 - pos_al), 80: str(61999 - pos_al),
+    })
+    res_ag_weak = md_utilities.parse_spliceai2_record(row_ag_weak, pos_al, 'A', 'G', '+', vv_giant_p, 'NM_000901.1')
+    assert [o['id'] for o in res_ag_weak['outcomes']] == ['l1', 'o1']
+    assert res_ag_weak['outcomes'][1]['feat'] == '1D Acceptor gain:'
+    assert "(Exon 2 3'ss, +15 bp)" in res_ag_weak['outcomes'][1]['desc']
+    assert '(partner canonical donor beyond +/-32.7 kb window - 2D junction not assessable)' in res_ag_weak['outcomes'][1]['desc']
+
+    # 4. Out-of-transcript top_1d guard (variant inside tx, top_1d outside [tx_start, tx_end] -> no fake exon)
+    row_out_1d = _make_sai2_row('chr1', 1005, 'A', 'G', '+', summary='0.40', overrides={
+        5: '0.40', 8: '0.01', 11: '0.41', 14: '-505',  # gPos=500 (< tx_start=1000)
+    })
+    res_out_1d = md_utilities.parse_spliceai2_record(row_out_1d, 1005, 'A', 'G', '+', vv_std, 'NM_000900.1')
+    assert len(res_out_1d['outcomes']) == 1
+    assert '(outside transcript span chr1:1000-5100)' in res_out_1d['outcomes'][0]['desc']
+    assert 'Exon ' not in res_out_1d['outcomes'][0]['desc']
+
+    # 5. Terminal exons (Exon 1 acc, last exon don -> zero IndexError/wrap-around) + deep intronic giant intron
+    row_ex1_acc = _make_sai2_row('chr1', 1050, 'A', 'G', '+', summary='0.35', overrides={
+        29: '0.35', 32: '0.01', 35: '0.36', 38: '0',   # AG inside Exon 1 (c3 is None)
+    })
+    res_ex1_acc = md_utilities.parse_spliceai2_record(row_ex1_acc, 1050, 'A', 'G', '+', vv_std, 'NM_000900.1')
+    assert '(no coupled Top-3 2D junction delta >= 0.10)' in res_ex1_acc['outcomes'][0]['desc']
+    assert 'Exon ' not in res_ex1_acc['outcomes'][0]['desc']
+
+    row_last_don = _make_sai2_row('chr1', 5050, 'A', 'G', '+', summary='0.35', overrides={
+        5: '0.35', 8: '0.01', 11: '0.36', 14: '0',     # DG inside last Exon 3 (c5 is None)
+    })
+    res_last_don = md_utilities.parse_spliceai2_record(row_last_don, 5050, 'A', 'G', '+', vv_std, 'NM_000900.1')
+    assert '(no coupled Top-3 2D junction delta >= 0.10)' in res_last_don['outcomes'][0]['desc']
+    assert 'Exon ' not in res_last_don['outcomes'][0]['desc']
+
+    row_deep_giant = _make_sai2_row('chr2', 2000, 'A', 'G', '+', summary='0.45', overrides={
+        5: '0.45', 8: '0.01', 11: '0.46', 14: '0',     # deep intronic DG in 60 kb Intron 1 (Ex2 c3 >32.7 kb away)
+    })
+    res_deep_giant = md_utilities.parse_spliceai2_record(row_deep_giant, 2000, 'A', 'G', '+', vv_giant_p, 'NM_000901.1')
+    assert '(partner canonical acceptor beyond +/-32.7 kb window - 2D junction not assessable)' in res_deep_giant['outcomes'][0]['desc']
+
+    # 6. Sign-isolated rule4_1d_bind (preserves existing site oids and never bleeds onto opposite sign)
+    # plus rule4_exon_idx guarantees mapped exon appears in local_exons & coreRegion
+    pos_coloc = 61201
+    row_coloc = _make_sai2_row('chr2', pos_coloc, 'G', 'GTT', '+', summary='0.70', overrides={
+        5: '0.40', 8: '0.05', 11: '0.45', 14: '0',     # DG +0.40 at 61201 (covered by JG o1)
+        17: '0.70', 20: '0.90', 23: '0.20', 26: '0',   # DL -0.70 at 61201 (uncovered top_1d -> Rule 4 l1)
+        53: '0.35', 56: '0.05', 59: '0.40', 62: '0', 65: str(61999 - pos_coloc),
+    })
+    res_coloc = md_utilities.parse_spliceai2_record(row_coloc, pos_coloc, 'G', 'GTT', '+', vv_giant_p, 'NM_000901.1')
+    assert [o['id'] for o in res_coloc['outcomes']] == ['l1', 'o1']
+    coloc_sites = [s for s in res_coloc['sites1D'] if s['type'] == 'don' and s['pos'] == 61201]
+    assert len(coloc_sites) == 2
+    dl_coloc = [s for s in coloc_sites if s['alt'] < s['ref']][0]
+    dg_coloc = [s for s in coloc_sites if s['alt'] > s['ref']][0]
+    assert set(dl_coloc['oids']) == {'l1', 'o1'}
+    assert dg_coloc['oids'] == ['o1']
+
+    vv_far_ex = {
+        'tx_start': 1000,
+        'tx_end': 30100,
+        'exons': [
+            {'num': 1, 'start': 1000, 'end': 1100},
+            {'num': 2, 'start': 15000, 'end': 15100},
+            {'num': 3, 'start': 30000, 'end': 30100},  # c3=29999
+        ]
+    }
+    row_far_ex = _make_sai2_row('chr1', 1050, 'A', 'G', '+', summary='0.45', overrides={
+        29: '0.45', 32: '0.01', 35: '0.46', 38: str(29800 - 1050),  # +199 bp ext of Ex3 c3 (200 bp before Ex3 start)
+    })
+    res_far_ex = md_utilities.parse_spliceai2_record(row_far_ex, 1050, 'A', 'G', '+', vv_far_ex, 'NM_000902.1')
+    assert 3 in [e['num'] for e in res_far_ex['exons']]
+    assert res_far_ex['plotData']['coreRegion'][1] >= 30100
+
+    # 7. Suppressed non-canonical JL (k=1, 0.10 <= delta < 0.25) gives truthful explanation (no contradiction with full6)
+    row_sup_jl = _make_sai2_row('chr1', 1101, 'G', 'A', '+', summary='0.22', overrides={
+        41: '0.22', 44: '0.85', 47: '0.63', 50: str(4999 - 1101),               # AL -0.22 at Ex3 c3 (top_1d)
+        68: '0.50', 71: '0.90', 74: '0.40', 77: '0', 80: str(2499 - 1101),      # JL[0] canonical Ex1->Ex2 (l1)
+        69: '0.18', 72: '0.20', 75: '0.02', 78: '0', 81: str(4999 - 1101),      # JL[1] non-canon Ex1->Ex3 (<0.25)
+    })
+    res_sup_jl = md_utilities.parse_spliceai2_record(row_sup_jl, 1101, 'G', 'A', '+', vv_std, 'NM_000900.1')
+    assert [o['id'] for o in res_sup_jl['outcomes']] == ['l1', 'l2']
+    assert '(coupled 2D junction loss below primary outcome threshold - see full SpliceAI2 table)' in res_sup_jl['outcomes'][1]['desc']
+
+    # 8. Ordering regressions: weak uncovered 1D fallback must NOT prepend ahead of stronger later 2D outcomes
+    # Repro A: [o1: Boundary-crossing (+0.12), l1: Canonical loss (-0.85)] + uncovered DG +0.20 -> ['o1', 'l1', 'o2']
+    row_repro_a = _make_sai2_row('chr1', 1101, 'G', 'A', '+', summary='0.20', overrides={
+        5: '0.20', 8: '0.01', 11: '0.21', 14: '400',                              # uncovered DG +0.20 at 1501
+        53: '0.12', 56: '0.01', 59: '0.13', 62: str(800 - 1101), 65: '50',        # Boundary-crossing (+0.12, o1)
+        68: '0.85', 71: '0.92', 74: '0.07', 77: '0', 80: str(2499 - 1101),        # Canonical loss (-0.85, l1)
+    })
+    res_repro_a = md_utilities.parse_spliceai2_record(row_repro_a, 1101, 'G', 'A', '+', vv_std, 'NM_000900.1')
+    assert [o['id'] for o in res_repro_a['outcomes']] == ['o1', 'l1', 'o2']
+    assert res_repro_a['outcomes'][2]['feat'] == '1D Donor gain:'
+
+    # Repro B: [o1: Rule 1 PE (+0.20), o2: Exon 2 skipping (+0.65)] + uncovered AG +0.30 -> ['o1', 'o2', 'o3']
+    pos_repro_b = 1800
+    row_repro_b = _make_sai2_row('chr1', pos_repro_b, 'A', 'G', '+', summary='0.30', overrides={
+        29: '0.30', 32: '0.01', 35: '0.31', 38: str(3500 - pos_repro_b),          # uncovered AG +0.30 at 3500
+        53: '0.65', 56: '0.01', 59: '0.66', 62: str(1101 - pos_repro_b), 65: str(4999 - pos_repro_b),  # Ex2 skip (o2)
+        54: '0.20', 57: '0.01', 60: '0.21', 63: str(1101 - pos_repro_b), 66: str(1700 - pos_repro_b),  # PE leg1 (o1)
+        55: '0.18', 58: '0.01', 61: '0.19', 64: '0', 67: str(2499 - pos_repro_b),                      # PE leg2 (o1)
+    })
+    res_repro_b = md_utilities.parse_spliceai2_record(row_repro_b, pos_repro_b, 'A', 'G', '+', vv_std, 'NM_000900.1')
+    assert [o['id'] for o in res_repro_b['outcomes']] == ['o1', 'o2', 'o3']
+    assert res_repro_b['outcomes'][0]['feat'] == 'Cryptic exon (Exon 1-Exon 2):'
+    assert res_repro_b['outcomes'][1]['feat'] == 'Exon 2 skipping:'
+    assert res_repro_b['outcomes'][2]['feat'] == '1D Acceptor gain:'
+
+    # 9. Minus-strand deep intronic giant intron (DG -> Ex2 c3 >32.7 kb vs AG -> Ex1 c5 <32.7 kb)
+    # and last-exon canonical AL (e_idx == exon_count - 1) with upstream partner donor >32.7 kb away
+    pos_m_deep = 151013400  # ~1.0 kb downstream of Ex1 c5=151014426 (>300 bp), >63 kb from Ex2 c3=150950151
+    row_m_dg = _make_sai2_row('chr4', pos_m_deep, 'C', 'T', '-', summary='0.44', overrides={
+        5: '0.44', 8: '0.01', 11: '0.45', 14: '0',
+    })
+    res_m_dg = md_utilities.parse_spliceai2_record(row_m_dg, pos_m_deep, 'C', 'T', '-', vv_lrba, 'NM_001364905.1')
+    assert '(partner canonical acceptor beyond +/-32.7 kb window - 2D junction not assessable)' in res_m_dg['outcomes'][0]['desc']
+    assert 'Exon ' not in res_m_dg['outcomes'][0]['desc']
+
+    row_m_ag = _make_sai2_row('chr4', pos_m_deep, 'C', 'T', '-', summary='0.44', overrides={
+        29: '0.44', 32: '0.01', 35: '0.45', 38: '0',
+    })
+    res_m_ag = md_utilities.parse_spliceai2_record(row_m_ag, pos_m_deep, 'C', 'T', '-', vv_lrba, 'NM_001364905.1')
+    assert '(no coupled Top-3 2D junction delta >= 0.10)' in res_m_ag['outcomes'][0]['desc']
+
+    # Last-exon canonical AL (e_idx == exon_count - 1): Exon 3 c3=150900151, Exon 2 c5=150949999 (~50 kb away)
+    pos_m_last_al = 150900151
+    row_m_last_al = _make_sai2_row('chr4', pos_m_last_al, 'G', 'A', '-', summary='0.52', overrides={
+        41: '0.52', 44: '0.91', 47: '0.39', 50: '0',
+    })
+    res_m_last_al = md_utilities.parse_spliceai2_record(
+        row_m_last_al, pos_m_last_al, 'G', 'A', '-', vv_lrba, 'NM_001364905.1'
+    )
+    assert res_m_last_al['outcomes'][0]['feat'] == '1D Acceptor loss:'
+    assert "(Exon 3 canonical 3'ss)" in res_m_last_al['outcomes'][0]['desc']
+    assert '(partner canonical donor beyond +/-32.7 kb window - 2D junction not assessable)' in res_m_last_al['outcomes'][0]['desc']
+
+
 ## Deprecated - function managed by missense_visual API, not used in MobiDetails anymore
 
 # @pytest.mark.parametrize(('file', 'chrom', 'start', 'end', 'gene_symbol', 'refseq', 'var_pos', 'searched_score', 'searched_field'), (

@@ -3910,6 +3910,8 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
     out_counter = 0
     loss_counter = 0
     rule4_1d_bind = None
+    rule4_exon_idx = -1
+    covered_1d_sites = set()
     loss_site_oids = {}
     loss_key_map = {}
 
@@ -3987,6 +3989,10 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                         site_delta, site_color, site_sub = match_1d_site(
                             [(j_up['aPos'], 'acc'), (j_dn['dPos'], 'don')], 1
                         )
+                        covered_1d_sites.add(('don', j_up['dPos'], 1))
+                        covered_1d_sites.add(('acc', j_up['aPos'], 1))
+                        covered_1d_sites.add(('don', j_dn['dPos'], 1))
+                        covered_1d_sites.add(('acc', j_dn['aPos'], 1))
                         outcomes.append({
                             'id': outcome_id,
                             'feat': 'Cryptic exon (Exon {0}-Exon {1}):'.format(
@@ -4269,6 +4275,7 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                             for s in active_1d
                         ):
                             loss_site_oids.setdefault((target_type, target_pos), set()).add(outcome_id)
+                            covered_1d_sites.add((target_type, target_pos, -1))
                 donor_net = (donor_shift or 0) + donor_ext_adj
                 acceptor_net = (acceptor_shift or 0) + acceptor_ext_adj
                 net_bp = donor_net + acceptor_net - del_bp
@@ -4433,6 +4440,8 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                 )
                 desc = '{0}:{1}->{2} (intronic span {3} bp)'.format(chrom, jg['dPos'], jg['aPos'], span_bp)
 
+            covered_1d_sites.add(('don', jg['dPos'], 1))
+            covered_1d_sites.add(('acc', jg['aPos'], 1))
             outcomes.append({
                 'id': outcome_id,
                 'feat': feat,
@@ -4608,6 +4617,8 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
             if show_in_outcomes:
                 loss_counter += 1
                 loss_id = 'l{0}'.format(loss_counter)
+                covered_1d_sites.add(('don', jl['dPos'], -1))
+                covered_1d_sites.add(('acc', jl['aPos'], -1))
                 outcomes.append({
                     'id': loss_id,
                     'feat': feat,
@@ -4645,23 +4656,37 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                 exon['altScale'] = round(max(0.25, min(1.0, max(side_retentions))), 3)
 
         # ------------------------------------------------------------------
-        # Rule 4: 1D-only fallback when 1D delta >= 0.10 without any 2D outcome
+        # Rule 4: 1D fallback when dominant 1D site (delta >= 0.10) is not covered by any emitted 2D outcome
         # ------------------------------------------------------------------
-        if not outcomes and top_1d is not None and top_1d['delta'] >= 0.10:
+        top_1d_covered = bool(
+            top_1d is not None and (top_1d['type'], top_1d['gPos'], top_1d['sign']) in covered_1d_sites
+        )
+        if top_1d is not None and top_1d['delta'] >= 0.10 and (not outcomes or not top_1d_covered):
             label_map = {
                 'DG': '1D Donor gain:', 'DL': '1D Donor loss:',
                 'AG': '1D Acceptor gain:', 'AL': '1D Acceptor loss:'
             }
-            r4_oid = 'o1' if top_1d['sign'] > 0 else 'l1'
+            if top_1d['sign'] > 0:
+                out_counter += 1
+                r4_oid = 'o{0}'.format(out_counter)
+            else:
+                loss_counter += 1
+                r4_oid = 'l{0}'.format(loss_counter)
             rule4_1d_bind = (top_1d['type'], top_1d['gPos'], top_1d['sign'], r4_oid)
+            top_1d_outside = bool(exon_count > 0 and (top_1d['gPos'] < tx_start or top_1d['gPos'] > tx_end))
+            r4_intra_ins = bool(top_1d['sign'] > 0 and is_intra_insertion(top_1d['dist'], top_1d['ref']))
             r4_ex_note = ''
-            if top_1d['sign'] > 0 and is_intra_insertion(top_1d['dist'], top_1d['ref']):
+            e_idx = -1
+            if top_1d_outside:
+                r4_ex_note = ' (outside transcript span {0}:{1}-{2})'.format(chrom, tx_start, tx_end)
+            elif r4_intra_ins:
                 r4_ex_note = ' (at/within insertion; exact bp unresolved in TSV)'
             else:
                 e_idx, e_shift = _find_spliceai2_exon_site(
                     top_1d['gPos'], tx_exons, strand, tx_start, tx_end, top_1d['type'], abolished_anchors
                 )
                 if e_idx != -1:
+                    rule4_exon_idx = e_idx
                     e_num = tx_exons[e_idx]['num']
                     site_lbl = "5'ss" if top_1d['type'] == 'don' else "3'ss"
                     if e_shift == 0:
@@ -4670,17 +4695,61 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                         r4_ex_note = ' (Exon {0} {1}, {2} bp)'.format(
                             e_num, site_lbl, _sai2_signed_int(e_shift)
                         )
-            outcomes.append({
+            partner_pos = None
+            partner_lbl = 'acceptor' if top_1d['type'] == 'don' else 'donor'
+            if e_idx != -1:
+                if top_1d['type'] == 'don' and e_idx + 1 < exon_count:
+                    partner_pos = tx_exons[e_idx + 1]['c3']
+                elif top_1d['type'] == 'acc' and e_idx > 0:
+                    partner_pos = tx_exons[e_idx - 1]['c5']
+            elif not top_1d_outside and not r4_intra_ins and exon_count > 1:
+                for idx in range(exon_count - 1):
+                    intr_lo = min(tx_exons[idx]['end'], tx_exons[idx + 1]['end'])
+                    intr_hi = max(tx_exons[idx]['start'], tx_exons[idx + 1]['start'])
+                    if intr_lo < top_1d['gPos'] < intr_hi:
+                        if top_1d['type'] == 'don':
+                            partner_pos = tx_exons[idx + 1]['c3']
+                        else:
+                            partner_pos = tx_exons[idx]['c5']
+                        break
+            has_suppressed_jl = bool(
+                top_1d['sign'] < 0 and any(
+                    jl['delta'] >= 0.10 and not jl.get('oid') and (
+                        (top_1d['type'] == 'don' and jl['dPos'] == top_1d['gPos']) or
+                        (top_1d['type'] == 'acc' and jl['aPos'] == top_1d['gPos'])
+                    )
+                    for jl in jxn_losses
+                )
+            )
+            if partner_pos is not None and not in_sai2_win(partner_pos):
+                r4_reason = '(partner canonical {0} beyond +/-32.7 kb window - 2D junction not assessable)'.format(
+                    partner_lbl
+                )
+            elif has_suppressed_jl:
+                r4_reason = '(coupled 2D junction loss below primary outcome threshold - see full SpliceAI2 table)'
+            else:
+                r4_reason = '(no coupled Top-3 2D junction delta >= 0.10)'
+            r4_outcome = {
                 'id': r4_oid,
                 'feat': label_map.get(top_1d['short'], '1D {0}:'.format(top_1d['short'])),
                 'jDelta': '-', 'jColor': None, 'jSub': '',
                 'sDelta': top_1d['sTxt'],
                 'sColor': get_splice_predictor_color('spliceai2', top_1d['delta']),
                 'sSub': '({0}, {1})'.format(top_1d['short'], _sai2_signed_int(top_1d['dist'])),
-                'desc': '{0}:{1}, from {2:.2f} to {3:.2f}{4} (no coupled Top-3 2D junction delta >= 0.10)'.format(
-                    chrom, top_1d['gPos'], top_1d['ref'], top_1d['alt'], r4_ex_note
+                'desc': '{0}:{1}, from {2:.2f} to {3:.2f}{4} {5}'.format(
+                    chrom, top_1d['gPos'], top_1d['ref'], top_1d['alt'], r4_ex_note, r4_reason
                 )
-            })
+            }
+            max_2d_delta = 0.0
+            for out_item in outcomes:
+                try:
+                    max_2d_delta = max(max_2d_delta, abs(float(out_item['jDelta'])))
+                except (TypeError, ValueError):
+                    pass
+            if outcomes and top_1d['delta'] > max_2d_delta:
+                outcomes.insert(0, r4_outcome)
+            else:
+                outcomes.append(r4_outcome)
 
     # step 2: compute active outcome bounds, enclosing flanking exons, and contiguous local_exons
     outcome_coords = [var_start, var_end]
@@ -4733,6 +4802,8 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
         ex_hi = max([ex['end']] + [e['end'] for e in ex.get('exts', [])])
         if ex_hi >= min_act - 5 and ex_lo <= max_act + 5:
             outcome_exon_indices.append(idx)
+    if rule4_exon_idx != -1 and rule4_exon_idx not in outcome_exon_indices:
+        outcome_exon_indices.append(rule4_exon_idx)
 
     req_indices = set(outcome_exon_indices) | enclosing_indices | neighbor_req
     for idx, ex in enumerate(tx_exons):
@@ -4839,8 +4910,6 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
         if jx_oid and not jx.get('unmeasured'):
             bind_site_oid('don', jx['d'], jx_oid)
             bind_site_oid('acc', jx['a'], jx_oid)
-    if rule4_1d_bind is not None:
-        bind_site_oid(rule4_1d_bind[0], rule4_1d_bind[1], rule4_1d_bind[3])
 
     # build 1D sites strictly from real TSV signals (keyed by (type, gPos, sign) so insertions keep both DG and DL)
     # unscored canonical RefSeq boundaries are added as unmeasured ticks rendered below 0.0 (zero fake 0.95 bars)
@@ -4851,6 +4920,8 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
             oids_set = set(site_oids.get((site['type'], site['gPos']), set()))
             if site['sign'] == -1:
                 oids_set.update(loss_site_oids.get((site['type'], site['gPos']), set()))
+            if rule4_1d_bind is not None and site_key == rule4_1d_bind[:3]:
+                oids_set.add(rule4_1d_bind[3])
             real_site_map[site_key] = {
                 'pos': site['gPos'], 'type': site['type'], 'sign': site['sign'],
                 'delta': site['delta'], 'ref': site['ref'], 'alt': site['alt'],
