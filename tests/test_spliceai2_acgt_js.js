@@ -695,7 +695,7 @@ runTest('init_spliceai2_visual & reset_spliceai2_zoom frame Exon 1..2 in both sc
       { num: 3, start: 116710000, end: 116710150, cds: true }
     ],
     outcomes: [
-      { id: 'o1', feat: 'Cryptic exon (Exon 1-Exon 2):', optLabel: 'Pseudo-exon Exon 1\u20132 (+101 bp, frameshift)', jDelta: '+0.22', sDelta: '+0.22', jSub: '(+0.09 / +0.22)', desc: 'chr7:116675700-116675800' }
+      { id: 'o1', feat: 'Cryptic exon (Exon 1-Exon 2):', optLabel: 'Pseudo-exon Exon 1-2 (+101 bp, frameshift)', jDelta: '+0.22', sDelta: '+0.22', jSub: '(PE->Ex2 +0.22 from 0.00 to 0.22; Ex1->PE +0.09 from 0.00 to 0.09)', desc: 'chr7:116675700-116675800' }
     ],
     altJxns: [
       { d: 116672501, a: 116675699, score: 0.09, ref: 0.0, delta: 0.09, oid: 'o1', col: '#c53030', tPref: 0.50, desc: 'Cryptic exon junction' },
@@ -814,6 +814,271 @@ runTest('resolve_corner_anchor snaps both o1 and o2 arcs to comma-joined ext.oid
   assert.strictEqual(getArcGroupEndY('o2'), 113.0, 'o2 snaps to merged o1,o2 extension box top');
   assert.strictEqual(getArcGroupEndY('o3'), 95.0, 'o3 snaps to its own extension box top');
   assert.ok(svg.indexOf('data-oids="o1,o2"') !== -1, 'Merged extension box exposes comma-joined data-oids');
+});
+
+// 13. SVG header label uses harmonized "Predicted junction usage (0-1)" (no "Cube-root scale")
+runTest('Sashimi SVG header renders "Predicted junction usage (0-1)" without "Cube-root scale"', function() {
+  var h = createHarness({ scale: 'compressed' });
+  var data = {
+    chrom: 'chr7', pos: 201, ref: 'G', alt: 'A', strand: '+', cName: 'c.100+1G>A',
+    autoRegion: [150, 250], fullRegion: [100, 300],
+    exons: [{ num: 1, start: 100, end: 200, cds: true }],
+    outcomes: [], altJxns: [], refJxns: [], sites1D: []
+  };
+  h.ctx.init_spliceai2_visual(data);
+  var svgComp = h.elements.sai2_svg.innerHTML;
+  assert.ok(
+    svgComp.indexOf('>Predicted junction usage (0-1)</text>') !== -1,
+    'Compressed SVG must contain harmonized header label'
+  );
+  assert.strictEqual(
+    svgComp.indexOf('Cube-root scale'), -1,
+    'Compressed SVG must not contain legacy Cube-root scale header'
+  );
+
+  h.elements.sai2_scale_select.value = 'genomic';
+  h.elements.sai2_scale_select.dispatchEvent({ type: 'change' });
+  var svgGen = h.elements.sai2_svg.innerHTML;
+  assert.ok(
+    svgGen.indexOf('>Predicted junction usage (0-1)</text>') !== -1,
+    'Genomic SVG must contain harmonized header label'
+  );
+  assert.strictEqual(
+    svgGen.indexOf('Cube-root scale'), -1,
+    'Genomic SVG must not contain legacy Cube-root scale header'
+  );
+
+  h.ctx.download_spliceai2_svg();
+  var exported = h.getLastExportedSvg();
+  assert.ok(
+    exported.innerHTML.indexOf('>Predicted junction usage (0-1)</text>') !== -1,
+    'Exported SVG must retain harmonized header label'
+  );
+  assert.strictEqual(
+    exported.innerHTML.indexOf('Cube-root scale'), -1,
+    'Exported SVG must not contain legacy Cube-root scale header'
+  );
+});
+
+// 14. convert_dt multi-line .sai2-cell-line extraction, whitespace normalization, and max-score coloring
+runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1 max |delta|', function() {
+  var fnStart = jsSource.indexOf('function convert_dt(');
+  var fnEnd = jsSource.indexOf('\n  function addZero(', fnStart);
+  assert.ok(fnStart !== -1 && fnEnd > fnStart, 'Could not extract convert_dt from md_variant.js');
+  var convertDtSrc = jsSource.slice(fnStart, fnEnd);
+
+  // Verify zero ES6 syntax or em/en dashes in our modified convert_dt header/SpliceAI2 branch
+  var sai2BranchEnd = convertDtSrc.indexOf("else if (table_title === 'Positions')");
+  assert.ok(sai2BranchEnd !== -1, 'Expected Positions branch after SpliceAI2 branch');
+  var sai2ConvertSlice = convertDtSrc.slice(0, sai2BranchEnd);
+  assert.strictEqual(/\b(let|const)\s+[A-Za-z_$]/.test(sai2ConvertSlice), false, 'ES6 let/const forbidden in convert_dt SpliceAI2 code');
+  assert.strictEqual(/=>/.test(sai2ConvertSlice), false, 'ES6 arrow functions forbidden in convert_dt SpliceAI2 code');
+  assert.strictEqual(/`/.test(sai2ConvertSlice), false, 'ES6 template literals forbidden in convert_dt SpliceAI2 code');
+
+  function makeLineEl(txt) {
+    return { _text: txt, _class: 'sai2-cell-line' };
+  }
+  function makeCellNode(lineTexts, rawStripped) {
+    return {
+      _lines: lineTexts.map(makeLineEl),
+      _raw: rawStripped
+    };
+  }
+
+  var tables = {
+    '#spliceai2_outcomes_table': {
+      header: ['SpliceAI2 outcomes', '2D Junction \u0394', '1D Site \u0394', 'Predicted consequence'],
+      rows: [
+        [
+          makeCellNode([], 'spliceAI2 Cryptic exon (Exon 10-Exon 11):'),
+          makeCellNode(
+            ['+0.34 (from 0.21 to 0.54, PE->Ex11)', '+0.23 (from 0.22 to 0.45, Ex10->PE)'],
+            '+0.34 (from 0.21 to 0.54, PE->Ex11) +0.23 (from 0.22 to 0.45, Ex10->PE)'
+          ),
+          makeCellNode(
+            ['+0.34 (DG, +3 bp)', '+0.20 (AG, +120 bp)'],
+            '+0.34 (DG, +3 bp) +0.20 (AG, +120 bp)'
+          ),
+          makeCellNode([], 'chrX:100-200, +101 bp intronic inclusion')
+        ],
+        [
+          makeCellNode([], 'spliceAI2 Exon 14 skipping:'),
+          makeCellNode(
+            ['  +0.56  \t (from 0.08 to 0.64)  '],
+            '+0.56 (from 0.08 to 0.64)'
+          ),
+          makeCellNode(
+            ['-0.90 (DL, 0 bp)', '-0.12 (AL, -142 bp)'],
+            '-0.90 (DL, 0 bp) -0.12 (AL, -142 bp)'
+          ),
+          makeCellNode([], 'chr7:116771655->116774880, -141 bp deletion of Exon 14')
+        ],
+        [
+          makeCellNode([], 'spliceAI2 Canonical loss (Exon 3->Exon 4):'),
+          makeCellNode(
+            ['-0.40 (from 0.80 to 0.40)'],
+            '-0.40 (from 0.80 to 0.40)'
+          ),
+          makeCellNode(
+            ['-0.40 (AL, -11 bp)', '-0.35 (DL, -95 bp)'],
+            '-0.40 (AL, -11 bp) -0.35 (DL, -95 bp)'
+          ),
+          makeCellNode([], 'chr1:100->500, from 0.80 to 0.40')
+        ],
+        [
+          makeCellNode([], 'spliceAI2 1D Donor gain:'),
+          makeCellNode([], '-'),
+          makeCellNode(['+0.18\n(DG, +5 bp)'], '+0.18 (DG, +5 bp)'),
+          makeCellNode([], 'chr4:151014762, from 0.03 to 0.21')
+        ],
+        [
+          makeCellNode([], 'spliceAI2 Minor outcome:'),
+          makeCellNode(['+0.08 (from 0.01 to 0.09)'], '+0.08 (from 0.01 to 0.09)'),
+          makeCellNode([], '-'),
+          makeCellNode([], 'weak delta green color check')
+        ]
+      ]
+    },
+    '#splicing_table': {
+      header: ['Predictor', 'Score', 'Description'],
+      rows: [
+        [
+          makeCellNode([], 'spliceAI2 Summary:'),
+          makeCellNode([], '  0.8 (DL, +0)'),
+          makeCellNode([], 'SpliceAI2 summary')
+        ],
+        [
+          makeCellNode([], 'spliceAI DG:'),
+          makeCellNode([], '0.54 (17)'),
+          makeCellNode([], 'SpliceAI1 donor gain')
+        ]
+      ]
+    }
+  };
+
+  var capturedExportOpts = {};
+  function deepExtend(target) {
+    for (var i = 1; i < arguments.length; i++) {
+      var src = arguments[i];
+      if (!src || typeof src !== 'object') { continue; }
+      Object.keys(src).forEach(function(k) {
+        if (src[k] && typeof src[k] === 'object' && !Array.isArray(src[k])) {
+          target[k] = deepExtend(target[k] && typeof target[k] === 'object' ? target[k] : {}, src[k]);
+        }
+        else {
+          target[k] = src[k];
+        }
+      });
+    }
+    return target;
+  }
+
+  function mockJQuery(arg) {
+    if (typeof arg === 'string' && tables[arg]) {
+      var tbl = tables[arg];
+      return {
+        DataTable: function() {
+          return {
+            buttons: {
+              exportData: function(opts) {
+                capturedExportOpts[arg] = opts;
+                var bodyFormatter = opts && opts.format && opts.format.body;
+                var body = tbl.rows.map(function(rowNodes, rIdx) {
+                  return rowNodes.map(function(cellNode, cIdx) {
+                    var val = cellNode._raw;
+                    if (bodyFormatter) {
+                      return bodyFormatter(val, rIdx, cIdx, cellNode);
+                    }
+                    return val;
+                  });
+                });
+                return { header: tbl.header.slice(), body: body };
+              }
+            }
+          };
+        }
+      };
+    }
+    return {
+      find: function(sel) {
+        if (sel === '.sai2-cell-line' && arg && arg._lines) {
+          return arg._lines;
+        }
+        return [];
+      },
+      text: function() {
+        return arg && arg._text !== undefined ? arg._text : '';
+      }
+    };
+  }
+  mockJQuery.extend = function() {
+    var args = Array.prototype.slice.call(arguments);
+    if (typeof args[0] === 'boolean') { args.shift(); }
+    return deepExtend.apply(null, args);
+  };
+  mockJQuery.map = function(arr, fn) {
+    var out = [];
+    for (var i = 0; i < arr.length; i++) {
+      var res = fn(arr[i], i);
+      if (res !== null && res !== undefined) { out.push(res); }
+    }
+    return out;
+  };
+  mockJQuery.trim = function(s) {
+    return String(s).replace(/^\s+|\s+$/g, '');
+  };
+
+  var sandbox = { $: mockJQuery, Math: Math, String: String, parseFloat: parseFloat, isNaN: isNaN, RegExp: RegExp };
+  vm.runInNewContext(convertDtSrc, sandbox);
+
+  var cfg = { header: true, footer: false, exportOptions: {} };
+  var doc = { content: [] };
+  sandbox.convert_dt(cfg, 'spliceai2_outcomes_table', 'SpliceAI2 predicted outcomes', 'table_subtitle', doc);
+  assert.deepStrictEqual(cfg.exportOptions, {}, 'convert_dt must not mutate caller config.exportOptions');
+
+  var outTable = doc.content[3].table.body;
+  // Row 1: Rule 1 PE (2-line positive 2D & 2-line positive 1D)
+  assert.strictEqual(
+    outTable[1][1].text,
+    '+0.34 (from 0.21 to 0.54, PE->Ex11)\n+0.23 (from 0.22 to 0.45, Ex10->PE)',
+    'Rule 1 2D cell stacks both junctions with newline'
+  );
+  assert.strictEqual(outTable[1][1].color, '#FF6020', 'Rule 1 2D colored by max line-1 score (+0.34 -> orange)');
+  assert.strictEqual(
+    outTable[1][2].text,
+    '+0.34 (DG, +3 bp)\n+0.20 (AG, +120 bp)',
+    'Rule 1 1D cell stacks both sites with newline'
+  );
+  assert.strictEqual(outTable[1][2].color, '#FF6020', 'Rule 1 1D colored by max line-1 score (+0.34 -> orange)');
+
+  // Row 2: Rule 2f Exon 14 skipping (1-line whitespace normalized + 2-line negative 1D)
+  assert.strictEqual(outTable[2][1].text, '+0.56 (from 0.08 to 0.64)', '1-line cell whitespace normalized');
+  assert.strictEqual(outTable[2][1].color, '#FF0000', '+0.56 -> red');
+  assert.strictEqual(outTable[2][2].text, '-0.90 (DL, 0 bp)\n-0.12 (AL, -142 bp)', '2-line negative 1D stacked');
+  assert.strictEqual(outTable[2][2].color, '#FF0000', '-0.90 -> red');
+
+  // Row 3: Rule 3 Canonical loss (2-line negative 1D orange)
+  assert.strictEqual(outTable[3][2].text, '-0.40 (AL, -11 bp)\n-0.35 (DL, -95 bp)');
+  assert.strictEqual(outTable[3][2].color, '#FF6020', '-0.40 -> orange');
+
+  // Row 4: Rule 4 1D-only (empty '-' 2D cell + 1-line amber 1D cell with embedded newline normalized)
+  assert.strictEqual(outTable[4][1].text, '-');
+  assert.strictEqual(outTable[4][1].color, '#000000', 'Empty dash cell stays black');
+  assert.strictEqual(outTable[4][2].text, '+0.18 (DG, +5 bp)');
+  assert.strictEqual(outTable[4][2].color, '#FFA020', '+0.18 -> amber');
+
+  // Row 5: Weak <=0.10 green cell + empty '-' 1D cell
+  assert.strictEqual(outTable[5][1].color, '#00A020', '+0.08 -> green');
+  assert.strictEqual(outTable[5][2].text, '-');
+  assert.strictEqual(outTable[5][2].color, '#000000');
+
+  // Verify non-spliceai2_outcomes_table does not attach custom format.body and preserves coloring
+  var doc2 = { content: [] };
+  sandbox.convert_dt(cfg, 'splicing_table', 'dbscSNV, SpliceAI and AbSplice', 'table_subtitle', doc2);
+  assert.strictEqual(capturedExportOpts['#splicing_table'], cfg.exportOptions, 'Other tables keep original exportOptions');
+  var splBody = doc2.content[3].table.body;
+  assert.strictEqual(splBody[1][1].color, '#FF0000', 'splicing_table spliceAI2 Summary with leading spaces -> red');
+  assert.strictEqual(splBody[2][1].color, '#FF6020', 'splicing_table SpliceAI1 0.54 -> orange');
 });
 
 console.log('All ' + passed + ' SpliceAI2 A/C/G/T Node.js tests passed!');

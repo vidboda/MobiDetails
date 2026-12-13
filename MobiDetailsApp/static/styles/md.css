@@ -236,6 +236,12 @@ a :hover,.a_like :hover {
 #spliceai2_outcomes_table td:last-child {
     overflow-wrap: break-word;
 }
+.sai2-cell-line {
+    line-height: 1.35;
+}
+.sai2-cell-line + .sai2-cell-line {
+    margin-top: 2px;
+}
 .sai2-zoom-group {
     display: inline-flex;
     align-items: center;

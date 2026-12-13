@@ -1714,7 +1714,8 @@ def test_parse_spliceai2_record_minus_strand_and_skipping():
     # Typed same-polarity match_1d_site: Exon 2 skipping binds causal AL -0.72 on skipped Ex2 (NOT micro-noise DL -0.02 on Ex1)
     skip_out = [o for o in res['outcomes'] if 'Exon 2 skipping' in o['feat']][0]
     assert skip_out['sDelta'] == '-0.72'
-    assert skip_out['sSub'] == '(AL, +0)'
+    assert skip_out['sSub'] == '(AL, 0 bp)'
+    assert skip_out['sLines'] == [{'delta': '-0.72', 'color': '#FF0000', 'sub': '(AL, 0 bp)'}]
     crypt_out = [o for o in res['outcomes'] if "Cryptic 3'ss" in o['feat']][0]
     assert crypt_out['sDelta'] == '+0.44'
     loss_out = [o for o in res['outcomes'] if 'Canonical loss' in o['feat']][0]
@@ -1851,7 +1852,11 @@ def test_parse_spliceai2_record_met_exon14_real_tsv():
     trunc_o = [o for o in res['outcomes'] if o['feat'] == "Cryptic 5'ss (Exon 14, -79 bp):"][0]
     assert skip_o['phase'] == 'multiple of 3 bp, frame-preserving length'
     assert skip_o['sDelta'] == '-0.90'
-    assert skip_o['sSub'] == '(DL, +0; AL -0.12, -142)'
+    assert skip_o['sSub'] == '(DL, 0 bp; AL -0.12, -142 bp)'
+    assert skip_o['sLines'] == [
+        {'delta': '-0.90', 'color': '#FF0000', 'sub': '(DL, 0 bp)'},
+        {'delta': '-0.12', 'color': '#FFA020', 'sub': '(AL, -142 bp)'},
+    ]
     assert trunc_o['phase'] == 'not a multiple of 3 bp, frameshift if coding'
     opt_labels = [o['optLabel'] for o in res['plotData']['outcomes']]
     assert opt_labels[0] == 'Exon 14 skipping (-141 bp, in-frame)'
@@ -2556,7 +2561,15 @@ def test_parse_spliceai2_record_rules_p0_p1_audit():
     )
     assert res_c3['outcomes'][0]['feat'] == 'Cryptic exon (Exon 1-Exon 2):'
     assert res_c3['outcomes'][0]['sDelta'] == '+0.26'
-    assert res_c3['outcomes'][0]['sSub'] == '(DG, -4; AG +0.18, -101)'
+    assert res_c3['outcomes'][0]['sSub'] == '(DG, -4 bp; AG +0.18, -101 bp)'
+    assert res_c3['outcomes'][0]['sLines'] == [
+        {'delta': '+0.26', 'color': '#FF6020', 'sub': '(DG, -4 bp)'},
+        {'delta': '+0.18', 'color': '#FFA020', 'sub': '(AG, -101 bp)'},
+    ]
+    assert res_c3['outcomes'][0]['jLines'] == [
+        {'delta': '+0.28', 'color': '#FF6020', 'sub': '(from 0.00 to 0.28, PE->Ex2)'},
+        {'delta': '+0.16', 'color': '#FFA020', 'sub': '(from 0.00 to 0.16, Ex1->PE)'},
+    ]
     assert res_c3['outcomes'][1]['feat'] == "Novel 3'ss from Cryptic exon (-4->+19872):"
     assert "Cryptic exon 5'ss to unannotated intronic 3'ss" in res_c3['outcomes'][1]['desc']
 
@@ -2991,7 +3004,10 @@ def test_parse_spliceai2_record_scientific_calibration():
     res_sign_iso = md_utilities.parse_spliceai2_record(row_sign_iso, 2120, 'G', 'GTT', '+', vv_tx, 'NM_000800.1')
     assert res_sign_iso['outcomes'][0]['id'] == 'o1'
     assert res_sign_iso['outcomes'][0]['sDelta'] == '-0.75'
-    assert res_sign_iso['outcomes'][0]['sSub'] == '(DL, +0)'
+    assert res_sign_iso['outcomes'][0]['sSub'] == '(DL, 0 bp)'
+    assert res_sign_iso['outcomes'][0]['sLines'] == [
+        {'delta': '-0.75', 'color': '#FF0000', 'sub': '(DL, 0 bp)'},
+    ]
     sites_at_2120 = [s for s in res_sign_iso['sites1D'] if s['type'] == 'don' and s['pos'] == 2120]
     assert len(sites_at_2120) == 2
     dl_site = [s for s in sites_at_2120 if s['alt'] < s['ref']][0]
@@ -3033,8 +3049,10 @@ def test_parse_spliceai2_record_rule4_uncovered_top1d():
     r4_lrba = res_lrba['outcomes'][0]
     assert r4_lrba['feat'] == '1D Donor gain:'
     assert r4_lrba['jDelta'] == '-'
+    assert r4_lrba['jLines'] == []
     assert r4_lrba['sDelta'] == '+0.47'
-    assert r4_lrba['sSub'] == '(DG, -2)'
+    assert r4_lrba['sSub'] == '(DG, -2 bp)'
+    assert r4_lrba['sLines'] == [{'delta': '+0.47', 'color': '#FF6020', 'sub': '(DG, -2 bp)'}]
     assert "(Exon 1 5'ss, -336 bp)" in r4_lrba['desc']
     assert '(partner canonical acceptor beyond +/-32.7 kb window - 2D junction not assessable)' in r4_lrba['desc']
     assert res_lrba['outcomes'][1]['feat'] == 'Boundary-crossing junction:'
@@ -3249,6 +3267,265 @@ def test_parse_spliceai2_record_rule4_uncovered_top1d():
     assert res_m_last_al['outcomes'][0]['feat'] == '1D Acceptor loss:'
     assert "(Exon 3 canonical 3'ss)" in res_m_last_al['outcomes'][0]['desc']
     assert '(partner canonical donor beyond +/-32.7 kb window - 2D junction not assessable)' in res_m_last_al['outcomes'][0]['desc']
+
+
+def test_parse_spliceai2_record_harmonized_jlines_and_slines():
+    # Helper asserting structural invariants, zero internal IDs, and zero em/en dashes in display text
+    bad_dashes = (chr(8211), chr(8212))
+    internal_id_re = re.compile(r'\b[ol]\d+\b')
+
+    def check_display_hygiene(res_obj):
+        assert res_obj is not None
+        for out in res_obj['outcomes']:
+            assert isinstance(out.get('jLines'), list)
+            assert isinstance(out.get('sLines'), list)
+            assert len(out['sLines']) <= 2
+            texts = [out['feat'], out['jDelta'], out['jSub'], out['sDelta'], out['sSub'], out['desc']]
+            for line in out['jLines'] + out['sLines']:
+                assert set(line.keys()) == {'delta', 'color', 'sub'}
+                texts.extend([line['delta'], line['sub']])
+            for txt in texts:
+                assert not internal_id_re.search(txt), 'Internal ID leaked into display text: {0}'.format(txt)
+                for dash in bad_dashes:
+                    assert dash not in txt, 'Disallowed dash in display text: {0}'.format(txt)
+
+    # 0. _sai2_bp_offset formatting vs preserved _sai2_signed_int
+    assert md_utilities._sai2_bp_offset(0) == '0 bp'
+    assert md_utilities._sai2_bp_offset(3) == '+3 bp'
+    assert md_utilities._sai2_bp_offset(-142) == '-142 bp'
+    assert md_utilities._sai2_signed_int(0) == '+0'
+
+    # 1. Rule 1 PE on + strand with arbitrary Exon 10 -> Exon 11:
+    # (a) j_dn > j_up, 2 matched 1D sites (DG +3 bp, AG +120 bp) with independent colors
+    vv_ex10_11 = {
+        'tx_start': 10000,
+        'tx_end': 15100,
+        'exons': [
+            {'num': 10, 'start': 10000, 'end': 10100},  # c5=10101
+            {'num': 11, 'start': 15000, 'end': 15100},  # c3=14999
+        ]
+    }
+    pos_pe_p = 12000
+    # '+' strand PE: aPos=12003 (+3 bp, pe_start=12004), dPos=12120 (+120 bp, pe_end=12119, 116 bp)
+    row_pe_dn_gt_up = _make_sai2_row('chrX', pos_pe_p, 'A', 'G', '+', summary='0.34', overrides={
+        5: '0.34', 8: '0.05', 11: '0.39', 14: '120',                                # DG +0.34 at PE 5'ss (12120)
+        29: '0.20', 32: '0.02', 35: '0.22', 38: '3',                                # AG +0.20 at PE 3'ss (12003)
+        53: '0.34', 56: '0.21', 59: '0.54', 62: '120', 65: str(14999 - pos_pe_p),   # j_dn PE->Ex11 (+0.34)
+        54: '0.23', 57: '0.22', 60: '0.45', 63: str(10101 - pos_pe_p), 66: '3',     # j_up Ex10->PE (+0.23)
+    })
+    res_dn_gt_up = md_utilities.parse_spliceai2_record(
+        row_pe_dn_gt_up, pos_pe_p, 'A', 'G', '+', vv_ex10_11, 'NM_001010.1'
+    )
+    check_display_hygiene(res_dn_gt_up)
+    o_pe1 = res_dn_gt_up['outcomes'][0]
+    assert o_pe1['feat'] == 'Cryptic exon (Exon 10-Exon 11):'
+    assert o_pe1['jDelta'] == '+0.34'
+    assert o_pe1['jColor'] == '#FF6020'
+    assert o_pe1['jLines'] == [
+        {'delta': '+0.34', 'color': '#FF6020', 'sub': '(from 0.21 to 0.54, PE->Ex11)'},
+        {'delta': '+0.23', 'color': '#FFA020', 'sub': '(from 0.22 to 0.45, Ex10->PE)'},
+    ]
+    assert o_pe1['jSub'] == '(PE->Ex11 +0.34 from 0.21 to 0.54; Ex10->PE +0.23 from 0.22 to 0.45)'
+    assert o_pe1['sDelta'] == '+0.34'
+    assert o_pe1['sColor'] == '#FF6020'
+    assert o_pe1['sLines'] == [
+        {'delta': '+0.34', 'color': '#FF6020', 'sub': '(DG, +120 bp)'},
+        {'delta': '+0.20', 'color': '#FFA020', 'sub': '(AG, +3 bp)'},
+    ]
+    assert o_pe1['sSub'] == '(DG, +120 bp; AG +0.20, +3 bp)'
+
+    # (b) j_up > j_dn with weak 2nd leg (0.09 <= 0.10 -> #00A020 green) and 0 matched 1D sites -> sLines == []
+    row_pe_up_gt_dn = _make_sai2_row('chrX', pos_pe_p, 'A', 'G', '+', summary='0.60', overrides={
+        53: '0.60', 56: '0.05', 59: '0.65', 62: str(10101 - pos_pe_p), 65: '3',     # j_up Ex10->PE (+0.60, red)
+        54: '0.09', 57: '0.01', 60: '0.10', 63: '120', 66: str(14999 - pos_pe_p),   # j_dn PE->Ex11 (+0.09, green)
+    })
+    res_up_gt_dn = md_utilities.parse_spliceai2_record(
+        row_pe_up_gt_dn, pos_pe_p, 'A', 'G', '+', vv_ex10_11, 'NM_001010.1'
+    )
+    check_display_hygiene(res_up_gt_dn)
+    o_pe2 = res_up_gt_dn['outcomes'][0]
+    assert o_pe2['jDelta'] == '+0.60'
+    assert o_pe2['jColor'] == '#FF0000'
+    assert o_pe2['jLines'] == [
+        {'delta': '+0.60', 'color': '#FF0000', 'sub': '(from 0.05 to 0.65, Ex10->PE)'},
+        {'delta': '+0.09', 'color': '#00A020', 'sub': '(from 0.01 to 0.10, PE->Ex11)'},
+    ]
+    assert o_pe2['sDelta'] == '-'
+    assert o_pe2['sColor'] is None
+    assert o_pe2['sSub'] == ''
+    assert o_pe2['sLines'] == []
+
+    # (c) Exact tie (j_up == j_dn == 0.30): deterministic sort by rank k (k=0 before k=1)
+    row_pe_tie_dn0 = _make_sai2_row('chrX', pos_pe_p, 'A', 'G', '+', summary='0.30', overrides={
+        53: '0.30', 56: '0.02', 59: '0.32', 62: '120', 65: str(14999 - pos_pe_p),   # k=0: PE->Ex11
+        54: '0.30', 57: '0.04', 60: '0.34', 63: str(10101 - pos_pe_p), 66: '3',     # k=1: Ex10->PE
+    })
+    res_tie_dn0 = md_utilities.parse_spliceai2_record(
+        row_pe_tie_dn0, pos_pe_p, 'A', 'G', '+', vv_ex10_11, 'NM_001010.1'
+    )
+    check_display_hygiene(res_tie_dn0)
+    assert [l['sub'] for l in res_tie_dn0['outcomes'][0]['jLines']] == [
+        '(from 0.02 to 0.32, PE->Ex11)',
+        '(from 0.04 to 0.34, Ex10->PE)',
+    ]
+
+    row_pe_tie_up0 = _make_sai2_row('chrX', pos_pe_p, 'A', 'G', '+', summary='0.30', overrides={
+        53: '0.30', 56: '0.04', 59: '0.34', 62: str(10101 - pos_pe_p), 65: '3',     # k=0: Ex10->PE
+        54: '0.30', 57: '0.02', 60: '0.32', 63: '120', 66: str(14999 - pos_pe_p),   # k=1: PE->Ex11
+    })
+    res_tie_up0 = md_utilities.parse_spliceai2_record(
+        row_pe_tie_up0, pos_pe_p, 'A', 'G', '+', vv_ex10_11, 'NM_001010.1'
+    )
+    check_display_hygiene(res_tie_up0)
+    assert [l['sub'] for l in res_tie_up0['outcomes'][0]['jLines']] == [
+        '(from 0.04 to 0.34, Ex10->PE)',
+        '(from 0.02 to 0.32, PE->Ex11)',
+    ]
+
+    # (d) Minus-strand Rule 1 PE (Exon 7 -> Exon 8, genomic coords decrease 5'->3')
+    # Exon 7 (20000..20100, c5=19999), Exon 8 (15000..15100, c3=15101)
+    # Variant at 17500: PE 3'ss aPos=17620 (+120 bp), PE 5'ss dPos=17503 (+3 bp) -> pe_start=17504, pe_end=17619 (116 bp)
+    vv_minus_pe = {
+        'tx_start': 15000,
+        'tx_end': 20100,
+        'exons': [
+            {'num': 7, 'start': 20000, 'end': 20100},  # c5=19999
+            {'num': 8, 'start': 15000, 'end': 15100},  # c3=15101
+        ]
+    }
+    pos_pe_m = 17500
+    row_pe_minus = _make_sai2_row('chr2', pos_pe_m, 'G', 'A', '-', summary='0.41', overrides={
+        5: '0.34', 8: '0.01', 11: '0.35', 14: '3',                                  # DG +0.34 at PE 5'ss (17503, +3 bp)
+        29: '0.20', 32: '0.02', 35: '0.22', 38: '120',                              # AG +0.20 at PE 3'ss (17620, +120 bp)
+        53: '0.41', 56: '0.10', 59: '0.51', 62: '3', 65: str(15101 - pos_pe_m),     # j_dn PE->Ex8 (+0.41)
+        54: '0.24', 57: '0.03', 60: '0.27', 63: str(19999 - pos_pe_m), 66: '120',   # j_up Ex7->PE (+0.24)
+    })
+    res_pe_minus = md_utilities.parse_spliceai2_record(
+        row_pe_minus, pos_pe_m, 'G', 'A', '-', vv_minus_pe, 'NM_002007.1'
+    )
+    check_display_hygiene(res_pe_minus)
+    o_pe_m = res_pe_minus['outcomes'][0]
+    assert o_pe_m['feat'] == 'Cryptic exon (Exon 7-Exon 8):'
+    assert o_pe_m['jLines'] == [
+        {'delta': '+0.41', 'color': '#FF6020', 'sub': '(from 0.10 to 0.51, PE->Ex8)'},
+        {'delta': '+0.24', 'color': '#FFA020', 'sub': '(from 0.03 to 0.27, Ex7->PE)'},
+    ]
+    assert o_pe_m['sLines'] == [
+        {'delta': '+0.34', 'color': '#FF6020', 'sub': '(DG, +3 bp)'},
+        {'delta': '+0.20', 'color': '#FFA020', 'sub': '(AG, +120 bp)'},
+    ]
+
+    # (e) Rule 4 max_2d_delta ordering compatibility with Rule 1 PE outcomes
+    row_pe_r4_strong = _make_sai2_row('chrX', pos_pe_p, 'A', 'G', '+', summary='0.75', overrides={
+        5: '0.75', 8: '0.01', 11: '0.76', 14: '800',                                # uncovered DG +0.75 > PE max +0.34
+        53: '0.34', 56: '0.21', 59: '0.54', 62: '120', 65: str(14999 - pos_pe_p),
+        54: '0.23', 57: '0.22', 60: '0.45', 63: str(10101 - pos_pe_p), 66: '3',
+    })
+    res_pe_r4_strong = md_utilities.parse_spliceai2_record(
+        row_pe_r4_strong, pos_pe_p, 'A', 'G', '+', vv_ex10_11, 'NM_001010.1'
+    )
+    check_display_hygiene(res_pe_r4_strong)
+    assert [o['feat'] for o in res_pe_r4_strong['outcomes']] == [
+        '1D Donor gain:',
+        'Cryptic exon (Exon 10-Exon 11):',
+    ]
+    assert res_pe_r4_strong['outcomes'][0]['jLines'] == []
+    assert res_pe_r4_strong['outcomes'][0]['sLines'] == [
+        {'delta': '+0.75', 'color': '#FF0000', 'sub': '(DG, +800 bp)'},
+    ]
+
+    # 2. Guard 0 (oob): with top_1d + max_jxn > 0, and without top_1d / max_jxn == 0
+    row_oob_full = _make_sai2_row('chrX', 9000, 'C', 'T', '+', summary='0.45', overrides={
+        5: '0.45', 8: '0.01', 11: '0.46', 14: '0',
+        53: '0.30', 56: '0.02', 59: '0.32', 62: '0', 65: '200',
+    })
+    res_oob_full = md_utilities.parse_spliceai2_record(
+        row_oob_full, 9000, 'C', 'T', '+', vv_ex10_11, 'NM_001010.1'
+    )
+    check_display_hygiene(res_oob_full)
+    o_oob1 = res_oob_full['outcomes'][0]
+    assert o_oob1['jLines'] == [{'delta': '0.30', 'color': '#FF6020', 'sub': '(strand-level)'}]
+    assert o_oob1['sLines'] == [{'delta': '+0.45', 'color': '#FF6020', 'sub': '(DG, 0 bp)'}]
+    assert o_oob1['sSub'] == '(DG, 0 bp)'
+
+    row_oob_empty = _make_sai2_row('chrX', 9000, 'C', 'T', '+', summary='0.15')
+    res_oob_empty = md_utilities.parse_spliceai2_record(
+        row_oob_empty, 9000, 'C', 'T', '+', vv_ex10_11, 'NM_001010.1'
+    )
+    check_display_hygiene(res_oob_empty)
+    assert res_oob_empty['outcomes'][0]['jLines'] == []
+    assert res_oob_empty['outcomes'][0]['sLines'] == []
+
+    # 3. Rule 2 dual cryptic (2-site DG+AG), Rule 3 canonical loss (2-site AL+DL), and 0-site Rule 2/Rule 3
+    # Exon 10 c5=10101, Exon 11 c3=14999
+    pos_r2 = 10110
+    row_r2_r3 = _make_sai2_row('chrX', pos_r2, 'G', 'A', '+', summary='0.52', overrides={
+        5: '0.52', 8: '0.01', 11: '0.53', 14: '15',                                 # DG +0.52 at 10125 (+24 bp ext)
+        29: '0.24', 32: '0.01', 35: '0.25', 38: str(14981 - pos_r2),                # AG +0.24 at 14981 (+18 bp ext)
+        17: '0.35', 20: '0.90', 23: '0.55', 26: '-9',                               # DL -0.35 at Ex10 c5 (10101, -9 bp)
+        41: '0.40', 44: '0.91', 47: '0.51', 50: str(14999 - pos_r2),                # AL -0.40 at Ex11 c3 (14999, +4889 bp)
+        53: '0.48', 56: '0.01', 59: '0.49', 62: '15', 65: str(14981 - pos_r2),      # Dual cryptic JG
+        68: '0.44', 71: '0.90', 74: '0.46', 77: '-9', 80: str(14999 - pos_r2),      # Canonical loss JL
+    })
+    res_r2_r3 = md_utilities.parse_spliceai2_record(
+        row_r2_r3, pos_r2, 'G', 'A', '+', vv_ex10_11, 'NM_001010.1'
+    )
+    check_display_hygiene(res_r2_r3)
+    o_dual = [o for o in res_r2_r3['outcomes'] if o['feat'].startswith('Dual cryptic')][0]
+    assert o_dual['jLines'] == [{'delta': '+0.48', 'color': '#FF6020', 'sub': '(from 0.01 to 0.49)'}]
+    assert o_dual['sLines'] == [
+        {'delta': '+0.52', 'color': '#FF0000', 'sub': '(DG, +15 bp)'},
+        {'delta': '+0.24', 'color': '#FFA020', 'sub': '(AG, +4871 bp)'},
+    ]
+    o_loss = [o for o in res_r2_r3['outcomes'] if o['feat'].startswith('Canonical loss')][0]
+    assert o_loss['jLines'] == [{'delta': '-0.44', 'color': '#FF6020', 'sub': '(from 0.90 to 0.46)'}]
+    assert o_loss['sLines'] == [
+        {'delta': '-0.40', 'color': '#FF6020', 'sub': '(AL, +4889 bp)'},
+        {'delta': '-0.35', 'color': '#FF6020', 'sub': '(DL, -9 bp)'},
+    ]
+
+    row_r2_r3_nosite = _make_sai2_row('chrX', pos_r2, 'G', 'A', '+', summary='0.44', overrides={
+        53: '0.32', 56: '0.01', 59: '0.33', 62: '15', 65: str(14999 - pos_r2),      # Cryptic 5'ss JG without 1D site
+        68: '0.44', 71: '0.90', 74: '0.46', 77: '-9', 80: str(14999 - pos_r2),      # Canonical loss JL without 1D site
+    })
+    res_r2_r3_nosite = md_utilities.parse_spliceai2_record(
+        row_r2_r3_nosite, pos_r2, 'G', 'A', '+', vv_ex10_11, 'NM_001010.1'
+    )
+    check_display_hygiene(res_r2_r3_nosite)
+    assert len(res_r2_r3_nosite['outcomes']) == 2
+    assert all(o['sLines'] == [] and o['sDelta'] == '-' and o['sColor'] is None for o in res_r2_r3_nosite['outcomes'])
+
+    # 4. Rule 2f multi-exon skipping (Exons 2-4 skipped -> 4 matched lost sites capped strictly to 2 strongest)
+    vv_multi = {
+        'tx_start': 1000,
+        'tx_end': 6100,
+        'exons': [
+            {'num': 1, 'start': 1000, 'end': 1100},  # c5=1101
+            {'num': 2, 'start': 2000, 'end': 2100},  # c3=1999, c5=2101
+            {'num': 3, 'start': 3000, 'end': 3100},  # c3=2999, c5=3101
+            {'num': 4, 'start': 4000, 'end': 4100},  # c3=3999, c5=4101
+            {'num': 5, 'start': 6000, 'end': 6100},  # c3=5999
+        ]
+    }
+    pos_mskip = 2101
+    row_mskip = _make_sai2_row('chr5', pos_mskip, 'G', 'A', '+', summary='0.82', overrides={
+        17: '0.82', 20: '0.92', 23: '0.10', 26: '0',                                # DL[0] -0.82 at Ex2 c5 (0 bp)
+        18: '0.22', 21: '0.88', 24: '0.66', 27: str(3101 - pos_mskip),              # DL[1] -0.22 at Ex3 c5 (+1000 bp)
+        41: '0.45', 44: '0.90', 47: '0.45', 50: str(1999 - pos_mskip),              # AL[0] -0.45 at Ex2 c3 (-102 bp)
+        42: '0.15', 45: '0.86', 48: '0.71', 51: str(3999 - pos_mskip),              # AL[1] -0.15 at Ex4 c3 (+1898 bp)
+        53: '0.61', 56: '0.01', 59: '0.62', 62: str(1101 - pos_mskip), 65: str(5999 - pos_mskip),  # Ex1->Ex5 skip
+    })
+    res_mskip = md_utilities.parse_spliceai2_record(
+        row_mskip, pos_mskip, 'G', 'A', '+', vv_multi, 'NM_005555.1'
+    )
+    check_display_hygiene(res_mskip)
+    o_mskip = res_mskip['outcomes'][0]
+    assert o_mskip['feat'] == 'Exons 2-4 skipping:'
+    assert o_mskip['sLines'] == [
+        {'delta': '-0.82', 'color': '#FF0000', 'sub': '(DL, 0 bp)'},
+        {'delta': '-0.45', 'color': '#FF6020', 'sub': '(AL, -102 bp)'},
+    ]
+    assert o_mskip['sSub'] == '(DL, 0 bp; AL -0.45, -102 bp)'
 
 
 ## Deprecated - function managed by missense_visual API, not used in MobiDetails anymore

@@ -1686,7 +1686,25 @@ $(document).ready(function() {
 
   function convert_dt(config, table_id, table_title, table_title_style, doc) {
     var dt = $('#' + table_id).DataTable();
-    var data = dt.buttons.exportData(config.exportOptions);
+    var export_opts = config.exportOptions;
+    if (table_id === 'spliceai2_outcomes_table') {
+      export_opts = $.extend(true, {}, config.exportOptions || {}, {
+        format: {
+          body: function(val, row, col, node) {
+            if (node) {
+              var lines = $(node).find('.sai2-cell-line');
+              if (lines.length > 0) {
+                return $.map(lines, function(el) {
+                  return $.trim($(el).text()).replace(/\s+/g, ' ');
+                }).join('\n');
+              }
+            }
+            return val;
+          }
+        }
+      });
+    }
+    var data = dt.buttons.exportData(export_opts);
     // var info = dt.buttons.exportInfo(config);
     var rows = [];
     if (config.header) {
@@ -1711,7 +1729,7 @@ $(document).ready(function() {
         }
         else if (table_title === 'dbscSNV, SpliceAI and AbSplice' || table_title === 'SpliceAI2 predicted outcomes'){
           // we need to split str to get actual spliceAI values
-          var split_str = d.split(" ");
+          var split_str = String(d).replace(/^\s+/, '').split(/\s+/);
           var re_sai2 = /^[+-]?\d(\.\d+)?$/;
           var re = /^\d\.\d{2}$/;
           var totest = Math.abs(parseFloat(split_str[0]));
@@ -3159,7 +3177,7 @@ function render_spliceai2_sashimi() {
     // place compact track title and axes outside the clip region
     svg_parts.push('<text x="' + x_left + '" y="' + (y_top - 5) + '" font-family="Arial,sans-serif" font-size="10" font-weight="700" fill="' + base_col + '">' + track_title + '</text>');
     if (is_alt) {
-      svg_parts.push('<text x="' + x_right + '" y="' + (y_top - 5) + '" text-anchor="end" font-family="Arial,sans-serif" font-size="9" fill="#64748b">Cube-root scale (u^0.33; not % RNA-seq)</text>');
+      svg_parts.push('<text x="' + x_right + '" y="' + (y_top - 5) + '" text-anchor="end" font-family="Arial,sans-serif" font-size="9" fill="#64748b">Predicted junction usage (0-1)</text>');
     }
     svg_parts.push('<line x1="' + x_left + '" y1="' + y_top + '" x2="' + x_left + '" y2="' + y_base + '" stroke="#cccccc" stroke-width="1" shape-rendering="crispEdges"/>');
     svg_parts.push('<line x1="' + x_left + '" y1="' + y_base + '" x2="' + x_right + '" y2="' + y_base + '" stroke="#bbbbbb" stroke-width="1" shape-rendering="crispEdges"/>');
