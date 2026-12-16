@@ -1005,7 +1005,7 @@ def get_value_from_tabix_file(text, tabix_file, var, variant_features, db=None):
                     sai2_matched = record
                 elif len(record) > sai2_sum_col:
                     try:
-                        if float(record[sai2_sum_col]) >= predictor_thresholds['spliceai2_mid']:
+                        if float(record[sai2_sum_col]) >= float(predictor_thresholds.get('spliceai2_mid', 0.25)):
                             sai2_antisense = record
                     except ValueError:
                         # skip malformed non-numeric opposite-strand summary score
@@ -5253,7 +5253,7 @@ def find_spliceai2_alt_transcripts(
     except (TypeError, ValueError):
         return []
 
-    threshold = float(predictor_thresholds['spliceai2_mid']) if min_delta is None else float(min_delta)
+    threshold = float(predictor_thresholds.get('spliceai2_mid', 0.25)) if min_delta is None else float(min_delta)
     ref_seq = str(ref or '')
     alt_seq = str(alt or '')
     var_start = pos_int

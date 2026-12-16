@@ -19,7 +19,7 @@
 	unlink igv.min.js.map
 	ln -s igv.${VERSION}.min.js.map igv.min.js.map
 	-->
-	<script src="{{ url_for('static', filename='javascript/md_variant.js') }}?20261213c" type="text/javascript"></script>
+	<script src="{{ url_for('static', filename='javascript/md_variant.js') }}?20261216" type="text/javascript"></script>
 {% endblock %}
 {% block content %}
 	<!--left menu (hidden at first)-->
@@ -1591,7 +1591,7 @@
 					<tbody>
 						{% for out in internal_data.splicingPredictions.spliceai2Visual.outcomes %}
 						<tr>
-							<td class="w3-left-align"><strong>{{ out.feat }}</strong>{% if out.shortPhase %}<span class="w3-tag w3-tiny w3-round sai2-phase-badge" style="background-color:{% if out.shortPhase == 'frameshift' %}#b91c1c{% elif out.shortPhase == 'in-frame' %}#0f766e{% else %}#64748b{% endif %};color:#ffffff;">{{ out.shortPhase }}</span>{% endif %}</td>
+							<td class="w3-left-align"><strong>{{ out.feat }}</strong>{% if out.shortPhase %} <span class="w3-tag w3-tiny w3-round sai2-phase-badge" style="background-color:{% if out.shortPhase == 'frameshift' %}#b91c1c{% elif out.shortPhase == 'in-frame' %}#0f766e{% else %}#64748b{% endif %};color:#ffffff;">{{ out.shortPhase }}</span>{% endif %}</td>
 							<td class="w3-left-align sai2-consequence-cell"><div class="sai2-cell-line sai2-consequence-text">{{ out.consequence if out.consequence is defined else out.desc }}{% if out.phase and 'check PTC' in out.phase %} <span class="sai2-raw-sub">(check PTC)</span>{% endif %}</div>{% if out.coord %}<div class="sai2-cell-line sai2-raw-meta">{{ out.coord }}</div>{% endif %}</td>
 							<td class="w3-left-align">{% if out.jLines %}{% for item in out.jLines %}<div class="sai2-cell-line"><span style="color:{{ item.color }};font-weight:700;">{{ item.delta }}</span>{% if item.sub %} <span class="sai2-raw-sub">{{ item.sub }}</span>{% endif %}</div>{% if not loop.last %} {% endif %}{% endfor %}{% elif out.jColor %}<span style="color:{{ out.jColor }};font-weight:700;">{{ out.jDelta }}</span>{% if out.jSub %} <span class="sai2-raw-sub">{{ out.jSub }}</span>{% endif %}{% else %}<span class="w3-text-grey">-</span>{% endif %}</td>
 							<td class="w3-left-align">{% if out.sLines %}{% for item in out.sLines %}<div class="sai2-cell-line"><span style="color:{{ item.color }};font-weight:700;">{{ item.delta }}</span>{% if item.sub %} <span class="sai2-raw-sub">{{ item.sub }}</span>{% endif %}</div>{% if not loop.last %} {% endif %}{% endfor %}{% elif out.sColor %}<span style="color:{{ out.sColor }};font-weight:700;">{{ out.sDelta }}</span>{% if out.sSub %} <span class="sai2-raw-sub">{{ out.sSub }}</span>{% endif %}{% else %}<span class="w3-text-grey">-</span>{% endif %}</td>

@@ -82,7 +82,7 @@ class FakeDB(object):
 
 
 def _extract_api_variant_route_rule():
-    with open(API_PATH, 'r') as fh:
+    with open(API_PATH, 'r', encoding='utf-8') as fh:
         src = fh.read()
     match_obj = re.search(
         r"@bp\.route\('(/api/variant/<int:variant_id>/<string:caller>/)',\s*methods=\['GET'\]\)\s*"
@@ -1043,7 +1043,7 @@ def test_api_variant_route_matches_js_url_allowlist():
     assert sample_variant_url == '/api/variant/12345/browser/'
     assert sample_gene_url == '/gene/MET'
 
-    with open(JS_PATH, 'r') as fh:
+    with open(JS_PATH, 'r', encoding='utf-8') as fh:
         js_src = fh.read()
     m_var = re.search(r'var validVariantUrlRe = /(.+?)/;', js_src)
     m_gene = re.search(r'var validGeneUrlRe = /(.+?)/;', js_src)
