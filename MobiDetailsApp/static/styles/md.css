@@ -308,6 +308,34 @@ a :hover,.a_like :hover {
 .sai2-zoom-btn:active {
     background: #d6eafb;
 }
+.sai2-ctrl-strand {
+    flex: 0 0 auto;
+}
+.sai2-zoom-btn.sai2-strand-btn {
+    margin-left: 0;
+    border-radius: 2px;
+    white-space: nowrap;
+}
+.sai2-zoom-btn.sai2-strand-btn.sai2-btn-active {
+    background: #eef6fd;
+    border-color: #2196F3;
+    color: #1565c0;
+    font-weight: 600;
+}
+.sai2-zoom-btn.sai2-strand-btn.sai2-btn-disabled,
+.sai2-zoom-btn.sai2-strand-btn.sai2-btn-disabled:hover {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #64748b;
+    cursor: not-allowed;
+    z-index: auto;
+}
+#sai2_svg .sai2-interactive[data-oids]:not([data-oids=""]) {
+    cursor: pointer;
+}
+#sai2_svg .sai2-arc-grp[data-oids=""] {
+    cursor: grab;
+}
 .sai2-seq-base {
     pointer-events: none;
     user-select: none;

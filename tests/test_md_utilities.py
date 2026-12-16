@@ -2646,9 +2646,10 @@ def test_parse_spliceai2_record_rules_p0_p1_audit():
     )
     assert any(
         j['d'] == 1101 and j['a'] == 2999 and j['oid'] == 'l1' and j.get('lostGhost') is True
-        and j['col'] == '#94a3b8'
+        and j['col'] == '#94a3b8' and abs(j['score'] - 0.01) < 1e-6
         for j in res_c5['altJxns']
     )
+    assert res_c5['plotData']['minDelta'] == 0.10
     s_c5 = [s for s in res_c5['sites1D'] if s['type'] == 'don' and s['pos'] == 1101][0]
     assert 'l1' in s_c5['oids']
 

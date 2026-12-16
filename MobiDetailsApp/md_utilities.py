@@ -4982,9 +4982,9 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                             'tPref': 0.65, 'desc': canon_label
                         })
                     elif loss_id:
-                        # ghost 0.00 arc shown only when this complete canonical loss is selected or hovered
+                        # greyed-out dashed arc rendered in Mutant (ALT) for complete/abolished loss
                         alt_jxns.append({
-                            'd': donor_canon, 'a': acceptor_canon, 'score': 0.0, 'ref': jl['ref'],
+                            'd': donor_canon, 'a': acceptor_canon, 'score': jl['alt'], 'ref': jl['ref'],
                             'delta': -jl['delta'], 'oid': loss_id, 'col': '#94a3b8',
                             'lostGhost': True, 'tPref': 0.65, 'desc': canon_label
                         })
@@ -4998,7 +4998,7 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                     'unmeasured': True, 'desc': 'Annotated RefSeq junction ({0})'.format(canon_label)
                 })
 
-    # emit WT + residual/ghost arcs for retained non-canonical or unannotated losses so SVG filtering never blanks
+    # emit WT + residual/lost arcs for retained non-canonical or unannotated losses so SVG filtering never blanks
     for jl in jxn_losses:
         loss_id = jl.get('oid')
         if loss_id and loss_id not in emitted_loss_oids:
@@ -5015,7 +5015,7 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                 })
             else:
                 alt_jxns.append({
-                    'd': jl['dPos'], 'a': jl['aPos'], 'score': 0.0, 'ref': jl['ref'],
+                    'd': jl['dPos'], 'a': jl['aPos'], 'score': jl['alt'], 'ref': jl['ref'],
                     'delta': -jl['delta'], 'oid': loss_id, 'col': '#94a3b8',
                     'lostGhost': True, 'tPref': 0.58, 'desc': loss_desc
                 })
@@ -5165,7 +5165,8 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
         'outcomes': slim_outcomes,
         'altJxns': alt_jxns,
         'refJxns': ref_jxns,
-        'sites1D': sites_1d
+        'sites1D': sites_1d,
+        'minDelta': sai2_min
     }
 
     return {

@@ -2215,7 +2215,7 @@ $(document).ready(function() {
    SpliceAI2-visual Sashimi SVG Renderer (Zero external dependencies)
    ========================================================================== */
 var sai2_state = null;
-var SAI2_DEFAULT_READOUT = 'Hover an arc or splice site for exact GRCh38 coordinates and \u0394 scores. Drag horizontally or use \u2212 / + to zoom.';
+var SAI2_DEFAULT_READOUT = 'Hover an arc, exon, or site for details; click to filter an outcome (click outside to reset). Drag horizontally or use \u2212 / + to zoom.';
 var SAI2_VB_W = 980;
 var SAI2_VB_H = 386;
 var SAI2_EXPORT_H = 400;
@@ -2392,6 +2392,177 @@ function sai2_esc_html(raw_text) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function is_sai2_flipped(state) {
+  var st = state || sai2_state;
+  if (!st || !st.data) {
+    return false;
+  }
+  return st.data.strand === '-' && st.strand_mode !== 'genomic';
+}
+
+function update_sai2_strand_btn() {
+  var btn = document.getElementById('sai2_strand_btn');
+  var lbl = document.getElementById('sai2_strand_btn_lbl');
+  if (!btn || !lbl || !sai2_state || !sai2_state.data) {
+    return;
+  }
+  if (sai2_state.data.strand !== '-') {
+    btn.disabled = true;
+    btn.className = 'sai2-zoom-btn sai2-strand-btn sai2-btn-disabled';
+    lbl.textContent = "5'\u21923' (+)";
+    btn.title = "Plus-strand gene: transcript 5'->3' orientation already matches GRCh38 (+)";
+    return;
+  }
+  btn.disabled = false;
+  if (sai2_state.strand_mode === 'genomic') {
+    btn.className = 'sai2-zoom-btn sai2-strand-btn sai2-btn-active';
+    lbl.textContent = 'GRCh38 (+)';
+    btn.title = "Showing GRCh38 (+) genomic orientation (click for transcript 5'->3')";
+  }
+  else {
+    btn.className = 'sai2-zoom-btn sai2-strand-btn';
+    lbl.textContent = "5'\u21923' (\u2212)";
+    btn.title = "Showing transcript 5'->3' orientation (click for GRCh38 (+))";
+  }
+}
+
+function toggle_spliceai2_strand() {
+  if (!sai2_state || !sai2_state.data || sai2_state.data.strand !== '-') {
+    return;
+  }
+  clear_sai2_hover();
+  sai2_state.strand_mode = (sai2_state.strand_mode === 'genomic') ? 'transcript' : 'genomic';
+  update_sai2_strand_btn();
+  render_spliceai2_sashimi();
+}
+
+function get_sai2_valid_outcome_set() {
+  var valid_set = {};
+  var outs = (sai2_state && sai2_state.data && sai2_state.data.outcomes) ? sai2_state.data.outcomes : [];
+  for (var i = 0; i < outs.length; i++) {
+    if (outs[i] && outs[i].id) {
+      valid_set[outs[i].id] = true;
+    }
+  }
+  return valid_set;
+}
+
+function get_sai2_el_valid_oids(el) {
+  if (!el) {
+    return [];
+  }
+  var raw = (el.dataset && el.dataset.oids !== undefined) ? el.dataset.oids : (el.getAttribute ? el.getAttribute('data-oids') : '');
+  if (!raw) {
+    return [];
+  }
+  var valid_set = get_sai2_valid_outcome_set();
+  var parts = String(raw).split(',');
+  var out = [];
+  for (var i = 0; i < parts.length; i++) {
+    var oid = parts[i].replace(/^\s+|\s+$/g, '');
+    if (oid && valid_set[oid] && out.indexOf(oid) === -1) {
+      out.push(oid);
+    }
+  }
+  return out;
+}
+
+function get_sai2_exon_oids(exon) {
+  var out = [];
+  function push_raw(raw_val) {
+    if (!raw_val) {
+      return;
+    }
+    var parts = String(raw_val).split(',');
+    for (var p = 0; p < parts.length; p++) {
+      var id_str = parts[p].replace(/^\s+|\s+$/g, '');
+      if (id_str && out.indexOf(id_str) === -1) {
+        out.push(id_str);
+      }
+    }
+  }
+  var i;
+  if (!exon) {
+    return out;
+  }
+  if (exon.pseudo) {
+    push_raw(exon.oid);
+    return out;
+  }
+  if (exon.skippedBy && exon.skippedBy.length) {
+    for (i = 0; i < exon.skippedBy.length; i++) {
+      push_raw(exon.skippedBy[i]);
+    }
+  }
+  if (exon.exts && exon.exts.length) {
+    for (i = 0; i < exon.exts.length; i++) {
+      push_raw(exon.exts[i].oid);
+    }
+  }
+  if (exon.truncs && exon.truncs.length) {
+    for (i = 0; i < exon.truncs.length; i++) {
+      push_raw(exon.truncs[i].oid);
+    }
+  }
+  return out;
+}
+
+function set_sai2_filter_oid(oid) {
+  if (!sai2_state) {
+    return;
+  }
+  var next_oid = oid || 'all';
+  if (next_oid !== 'all') {
+    var valid_set = get_sai2_valid_outcome_set();
+    if (!valid_set[next_oid]) {
+      next_oid = 'all';
+    }
+  }
+  sai2_state.filter_oid = next_oid;
+  sai2_state.hover_oid = null;
+  sai2_state.hover_el = null;
+  var tip_el = document.getElementById('sai2_hover_tip');
+  if (tip_el) {
+    tip_el.style.display = 'none';
+  }
+  var outcome_select = document.getElementById('sai2_outcome_select');
+  if (outcome_select) {
+    outcome_select.value = next_oid;
+    if (outcome_select.classList) {
+      if (next_oid !== 'all') {
+        outcome_select.classList.add('sai2-select-active');
+      }
+      else {
+        outcome_select.classList.remove('sai2-select-active');
+      }
+    }
+  }
+  apply_sai2_outcome_opacity();
+  update_sai2_default_readout();
+}
+
+function handle_sai2_svg_click(target_el) {
+  if (!sai2_state) {
+    return;
+  }
+  var el = (target_el && target_el.closest) ? target_el.closest('.sai2-interactive') : null;
+  var oids = get_sai2_el_valid_oids(el);
+  var cur = sai2_state.filter_oid || 'all';
+  if (cur === 'all') {
+    if (oids.length > 0) {
+      set_sai2_filter_oid(oids[0]);
+    }
+    return;
+  }
+  var cur_idx = oids.indexOf(cur);
+  if (cur_idx !== -1 && oids.length > 1) {
+    set_sai2_filter_oid(oids[(cur_idx + 1) % oids.length]);
+  }
+  else {
+    set_sai2_filter_oid('all');
+  }
 }
 
 function is_sai2_compressed() {
@@ -2697,12 +2868,18 @@ function init_spliceai2_visual(data) {
     filter_oid: 'all',
     hover_oid: null,
     hover_el: null,
+    strand_mode: 'transcript',
     view_min: init_range[0],
     view_max: init_range[1],
     is_auto_view: true,
+    pointer_down: false,
     dragging: false,
+    drag_moved: false,
     drag_is_compressed: true,
+    drag_is_flipped: false,
     drag_start_x: 0,
+    drag_start_y: 0,
+    drag_down_target: null,
     drag_start_range: null,
     raf_id: null,
     seq_url: seq_url_val,
@@ -2745,15 +2922,7 @@ function init_spliceai2_visual(data) {
       outcome_select.appendChild(opt);
     }
     outcome_select.addEventListener('change', function(ev) {
-      sai2_state.filter_oid = ev.target.value;
-      if (sai2_state.filter_oid !== 'all') {
-        outcome_select.classList.add('sai2-select-active');
-      }
-      else {
-        outcome_select.classList.remove('sai2-select-active');
-      }
-      apply_sai2_outcome_opacity();
-      update_sai2_default_readout();
+      set_sai2_filter_oid(ev.target.value);
     });
   }
 
@@ -2772,13 +2941,30 @@ function init_spliceai2_visual(data) {
 
   var svg = document.getElementById('sai2_svg');
   if (svg) {
-    function end_sai2_drag() {
-      if (sai2_state && sai2_state.dragging) {
-        sai2_state.dragging = false;
-        svg.classList.remove('sai2-dragging');
-        if (sai2_state.seq_fetch_timer) {
-          sai2_schedule_seq_fetch(sai2_state);
+    function end_sai2_drag(allow_click, ev) {
+      if (!sai2_state) {
+        return;
+      }
+      var was_down = Boolean(sai2_state.pointer_down);
+      var was_dragged = Boolean(sai2_state.dragging || sai2_state.drag_moved);
+      var down_target = sai2_state.drag_down_target;
+      sai2_state.pointer_down = false;
+      sai2_state.dragging = false;
+      sai2_state.drag_moved = false;
+      sai2_state.drag_down_target = null;
+      svg.classList.remove('sai2-dragging');
+      if (was_dragged && sai2_state.seq_fetch_timer) {
+        sai2_schedule_seq_fetch(sai2_state);
+      }
+      if (allow_click && was_down && !was_dragged) {
+        var ev_target = (ev && ev.target) ? ev.target : null;
+        var inside_svg = Boolean(ev_target && (ev_target === svg || (typeof svg.contains === 'function' && svg.contains(ev_target))));
+        var click_target = inside_svg ? ev_target : down_target;
+        var tip_el = document.getElementById('sai2_hover_tip');
+        if (tip_el) {
+          tip_el.style.display = 'none';
         }
+        handle_sai2_svg_click(click_target);
       }
     }
 
@@ -2795,45 +2981,59 @@ function init_spliceai2_visual(data) {
       var factor = Math.pow(1.0025, Math.max(-140, Math.min(140, delta_px)));
       var rect = svg.getBoundingClientRect();
       var mx_svg = (ev.clientX - rect.left) * (SAI2_VB_W / Math.max(200, rect.width));
-      var is_flipped = is_sai2_compressed() && sai2_state.data.strand === '-';
+      var is_flipped = is_sai2_flipped(sai2_state);
       var anchor_frac = is_flipped ? ((SAI2_X_RIGHT - mx_svg) / SAI2_PLOT_W) : ((mx_svg - SAI2_X_LEFT) / SAI2_PLOT_W);
       zoom_spliceai2_plot(factor, anchor_frac);
     }, { passive: false });
 
-    // horizontal 1:1 drag-to-pan in active coordinate space (u-space or linear genomic)
+    // horizontal 1:1 drag-to-pan in active coordinate space; short <= 4 px press triggers click-to-filter
     svg.addEventListener('mousedown', function(ev) {
       if (ev.button !== 0 || !sai2_state) {
         return;
       }
       ev.preventDefault();
-      clear_sai2_hover();
       var is_comp = is_sai2_compressed();
       var cm = sai2_state.coord_map;
-      sai2_state.is_auto_view = false;
-      sai2_state.dragging = true;
+      sai2_state.pointer_down = true;
+      sai2_state.dragging = false;
+      sai2_state.drag_moved = false;
       sai2_state.drag_is_compressed = is_comp;
+      sai2_state.drag_is_flipped = is_sai2_flipped(sai2_state);
       sai2_state.drag_start_x = ev.clientX;
+      sai2_state.drag_start_y = ev.clientY || 0;
+      sai2_state.drag_down_target = ev.target || null;
       sai2_state.drag_start_range = is_comp
         ? [cm.g_to_u(sai2_state.view_min), cm.g_to_u(sai2_state.view_max)]
         : [sai2_state.view_min, sai2_state.view_max];
-      svg.classList.add('sai2-dragging');
     });
 
     window.addEventListener('mousemove', function(ev) {
-      if (!sai2_state || !sai2_state.dragging) {
+      if (!sai2_state || !sai2_state.pointer_down) {
         return;
       }
-      if ((ev.buttons & 1) === 0) {
-        end_sai2_drag();
+      if (typeof ev.buttons === 'number' && (ev.buttons & 1) === 0) {
+        end_sai2_drag(false);
         return;
+      }
+      var dx_raw = ev.clientX - sai2_state.drag_start_x;
+      var dy_raw = (ev.clientY || 0) - sai2_state.drag_start_y;
+      if (!sai2_state.dragging) {
+        if (Math.abs(dx_raw) <= 4 && Math.abs(dy_raw) <= 4) {
+          return;
+        }
+        sai2_state.dragging = true;
+        sai2_state.drag_moved = true;
+        sai2_state.is_auto_view = false;
+        clear_sai2_hover();
+        svg.classList.add('sai2-dragging');
       }
       var rect = svg.getBoundingClientRect();
-      var dx_svg = (ev.clientX - sai2_state.drag_start_x) * (SAI2_VB_W / Math.max(200, rect.width));
+      var dx_svg = dx_raw * (SAI2_VB_W / Math.max(200, rect.width));
       var dx_frac = dx_svg / SAI2_PLOT_W;
       var start_lo = sai2_state.drag_start_range[0];
       var start_hi = sai2_state.drag_start_range[1];
       var span = start_hi - start_lo;
-      var sign = (sai2_state.drag_is_compressed && sai2_state.data.strand === '-') ? 1 : -1;
+      var sign = sai2_state.drag_is_flipped ? 1 : -1;
       var shift = sign * dx_frac * span;
       var cm = sai2_state.coord_map;
       if (sai2_state.drag_is_compressed) {
@@ -2849,9 +3049,15 @@ function init_spliceai2_visual(data) {
       schedule_sai2_render();
     });
 
-    window.addEventListener('mouseup', end_sai2_drag);
-    window.addEventListener('blur', end_sai2_drag);
-    document.addEventListener('visibilitychange', end_sai2_drag);
+    window.addEventListener('mouseup', function(ev) {
+      end_sai2_drag(true, ev);
+    });
+    window.addEventListener('blur', function() {
+      end_sai2_drag(false);
+    });
+    document.addEventListener('visibilitychange', function() {
+      end_sai2_drag(false);
+    });
 
     // delegated hover tooltips and cross-highlighting (attached once, suppressed during drag)
     svg.addEventListener('mousemove', function(ev) {
@@ -2900,6 +3106,7 @@ function init_spliceai2_visual(data) {
     svg.addEventListener('mouseleave', clear_sai2_hover);
   }
 
+  update_sai2_strand_btn();
   render_spliceai2_sashimi();
 }
 
@@ -3055,11 +3262,11 @@ function download_spliceai2_svg() {
 }
 
 // Build unclamped genomic-to-SVG mapper using the precomputed global compressed coordinate space
-function build_spliceai2_scale(state, g_min, g_max, x_left, x_right, is_compressed) {
+function build_spliceai2_scale(state, g_min, g_max, x_left, x_right, is_compressed, is_flipped_opt) {
   var data = state.data;
   var cm = state.coord_map;
   var plot_w = x_right - x_left;
-  var is_flipped = is_compressed && data.strand === '-';
+  var is_flipped = (typeof is_flipped_opt === 'boolean') ? is_flipped_opt : is_sai2_flipped(state);
   var forward_map;
 
   if (!is_compressed) {
@@ -3190,11 +3397,13 @@ function render_spliceai2_sashimi() {
     var var_x = x_of(data.pos);
     svg_parts.push('<g clip-path="url(#sai2_plot_clip)"><line x1="' + var_x.toFixed(1) + '" y1="20" x2="' + var_x.toFixed(1) + '" y2="320" stroke="#c53030" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.65"/></g>');
     var est_half_w = Math.min(120, Math.max(26, String(data.cName || '').length * 2.7));
-    var label_x = Math.max(x_left + est_half_w, Math.min(x_right - 135 - est_half_w, var_x));
+    var label_x = Math.max(x_left + est_half_w, Math.min(x_right - 165 - est_half_w, var_x));
     svg_parts.push('<text x="' + label_x.toFixed(1) + '" y="14" text-anchor="middle" font-family="Arial,sans-serif" font-size="9.5" fill="#991b1b">' + sai2_esc_html(data.cName) + '</text>');
   }
 
-  var orient_txt = x_of.flipped ? "5' \u2192 3' (\u2212 strand reversed)" : ('GRCh38 (' + data.strand + ' strand)');
+  var orient_txt = x_of.flipped
+    ? "5' \u2192 3' (\u2212 strand reversed)"
+    : (data.strand === '-' ? 'GRCh38 (+) (\u2212 strand gene)' : 'GRCh38 (+ strand)');
   svg_parts.push('<text x="' + x_right + '" y="14" text-anchor="end" font-family="Arial,sans-serif" font-size="10.5" fill="#666666">' + sai2_esc_html(orient_txt) + '</text>');
 
   var EXON_H = 30;
@@ -3208,7 +3417,21 @@ function render_spliceai2_sashimi() {
     // place compact track title and axes outside the clip region
     svg_parts.push('<text x="' + x_left + '" y="' + (y_top - 5) + '" font-family="Arial,sans-serif" font-size="10" font-weight="700" fill="' + base_col + '">' + track_title + '</text>');
     if (is_alt) {
-      svg_parts.push('<text x="' + x_right + '" y="' + (y_top - 5) + '" text-anchor="end" font-family="Arial,sans-serif" font-size="9" fill="#64748b">Predicted junction usage (0-1)</text>');
+      var leg_y = y_top - 5;
+      var leg_ly = leg_y - 3;
+      var leg_items = [
+        { x: 162, col: '#c53030', dash: '', lbl: 'Gain' },
+        { x: 214, col: '#0f766e', dash: '', lbl: 'Alt gain' },
+        { x: 280, col: '#2b6cb0', dash: '', lbl: 'Canonical' },
+        { x: 354, col: '#64748b', dash: ' stroke-dasharray="4,2"', lbl: 'Lost \u0394' },
+        { x: 414, col: '#cbd5e1', dash: ' stroke-dasharray="3,2"', lbl: 'Unscored' }
+      ];
+      for (var lg = 0; lg < leg_items.length; lg++) {
+        var li_it = leg_items[lg];
+        svg_parts.push('<line x1="' + li_it.x + '" y1="' + leg_ly + '" x2="' + (li_it.x + 14) + '" y2="' + leg_ly + '" stroke="' + li_it.col + '" stroke-width="1.8"' + li_it.dash + '/>');
+        svg_parts.push('<text x="' + (li_it.x + 17) + '" y="' + leg_y + '" font-family="Arial,sans-serif" font-size="8.5" fill="#475569">' + li_it.lbl + '</text>');
+      }
+      svg_parts.push('<text x="' + x_right + '" y="' + leg_y + '" text-anchor="end" font-family="Arial,sans-serif" font-size="9" fill="#64748b">Predicted junction usage (0-1)</text>');
     }
     svg_parts.push('<line x1="' + x_left + '" y1="' + y_top + '" x2="' + x_left + '" y2="' + y_base + '" stroke="#cccccc" stroke-width="1" shape-rendering="crispEdges"/>');
     svg_parts.push('<line x1="' + x_left + '" y1="' + y_base + '" x2="' + x_right + '" y2="' + y_base + '" stroke="#bbbbbb" stroke-width="1" shape-rendering="crispEdges"/>');
@@ -3260,12 +3483,14 @@ function render_spliceai2_sashimi() {
       var y_rect_top = y_base - ex_height;
       if (is_vis_ex) {
         var skip_attr = (is_alt && exon.skippedBy && exon.skippedBy.length) ? (' data-skipped-by="' + sai2_esc_html(exon.skippedBy.join(',')) + '"') : '';
+        var ex_oids = get_sai2_exon_oids(exon);
+        var ex_oids_attr = ex_oids.length ? (' data-oids="' + sai2_esc_html(ex_oids.join(',')) + '"') : '';
         var ex_len = exon.end - exon.start + 1;
         var ex_tip = 'Exon ' + exon.num + ' (' + data.chrom + ':' + exon.start.toLocaleString() + '-' + exon.end.toLocaleString() + ', ' + ex_len + ' bp)';
         if (is_alt && typeof exon.altScale === 'number' && exon.altScale < 1.0) {
           ex_tip += ' - reduced ALT height (estimated linear retention from TSV junction scores, not RNA-seq coverage)';
         }
-        svg_parts.push('<rect class="sai2-canon-exon sai2-interactive" x="' + px_left.toFixed(2) + '" y="' + y_rect_top.toFixed(2) + '" width="' + (px_right - px_left).toFixed(2) + '" height="' + ex_height.toFixed(2) + '" fill="' + base_col + '" fill-opacity="0.80" stroke="' + base_col + '" stroke-opacity="0" stroke-width="1.2"' + skip_attr + ' data-tip="' + sai2_esc_html(ex_tip) + '"/>');
+        svg_parts.push('<rect class="sai2-canon-exon sai2-interactive" x="' + px_left.toFixed(2) + '" y="' + y_rect_top.toFixed(2) + '" width="' + (px_right - px_left).toFixed(2) + '" height="' + ex_height.toFixed(2) + '" fill="' + base_col + '" fill-opacity="0.80" stroke="' + base_col + '" stroke-opacity="0" stroke-width="1.2"' + skip_attr + ex_oids_attr + ' data-tip="' + sai2_esc_html(ex_tip) + '"/>');
       }
       exon_boxes.push({ gStart: exon.start, gEnd: exon.end, pxL: px_left, pxR: px_right, yTop: y_rect_top });
 
@@ -3362,8 +3587,12 @@ function render_spliceai2_sashimi() {
       return { x: raw_x, y: y_base };
     }
 
+    var LOST_COL = '#64748b';
+    var LOST_TXT_COL = '#475569';
+    var min_delta = (typeof data.minDelta === 'number' && data.minDelta > 0) ? data.minDelta : 0.10;
     var jxns = is_alt ? sai2_state.alt_jxns : sai2_state.ref_jxns;
     var placed_boxes = [];
+    var label_candidates = [];
     var label_queue = [];
 
     for (var k = 0; k < jxns.length; k++) {
@@ -3376,7 +3605,14 @@ function render_spliceai2_sashimi() {
       var is_unm = Boolean(jxn.unmeasured);
       var is_ghost = Boolean(jxn.lostGhost);
       var score_val = is_unm ? 0.10 : (jxn.score || 0);
-      var sw_num = is_unm ? 1.2 : (is_ghost ? 1.5 : (1.3 + 2.6 * Math.pow(Math.max(0.05, score_val), 2.1)));
+      var has_num_delta = typeof jxn.delta === 'number' && !isNaN(jxn.delta);
+      var is_loss_jxn = is_alt && !is_unm && has_num_delta && jxn.delta <= -min_delta;
+      var is_complete_loss = is_alt && !is_unm && (
+        is_ghost ||
+        (is_loss_jxn && (score_val < 0.03 || (score_val <= 0.05 && (jxn.ref || 0) >= 0.50)))
+      );
+      var is_partial_loss = is_loss_jxn && !is_complete_loss;
+      var sw_num = is_unm ? 1.15 : (is_complete_loss ? 1.8 : (1.3 + 2.6 * Math.pow(Math.max(0.05, score_val), 2.1)));
       var sw_str = sw_num.toFixed(2);
       var anc_d = resolve_corner_anchor(jxn.d, sw_num, jxn.oid);
       var anc_a = resolve_corner_anchor(jxn.a, sw_num, jxn.oid);
@@ -3402,14 +3638,15 @@ function render_spliceai2_sashimi() {
       }
       apex_y = Math.max(y_top + 4, apex_y);
       var cy = (apex_y - 0.125 * (y1 + y2)) / 0.75;
-      var col = is_unm ? '#94a3b8' : (is_alt ? (jxn.col || base_col) : base_col);
+      var col = is_unm ? '#cbd5e1' : (is_complete_loss ? LOST_COL : (is_alt ? (jxn.col || base_col) : base_col));
 
       var delta_txt;
       if (is_unm) {
         delta_txt = ' - Not in Top-3 \u0394 (unscored in TSV)';
       }
-      else if (is_alt && jxn.delta !== undefined) {
-        delta_txt = ' (\u0394 ' + (jxn.delta >= 0 ? '+' : '') + jxn.delta.toFixed(2) + ', from ' + jxn.ref.toFixed(2) + ' to ' + score_val.toFixed(2) + ')';
+      else if (is_alt && has_num_delta) {
+        var ref_txt = (typeof jxn.ref === 'number' && !isNaN(jxn.ref)) ? jxn.ref.toFixed(2) : '0.00';
+        delta_txt = ' (' + (is_complete_loss ? 'Lost, ' : '') + '\u0394 ' + (jxn.delta >= 0 ? '+' : '') + jxn.delta.toFixed(2) + ', from ' + ref_txt + ' to ' + score_val.toFixed(2) + ')';
       }
       else {
         delta_txt = ' (WT ' + score_val.toFixed(2) + ')';
@@ -3417,12 +3654,11 @@ function render_spliceai2_sashimi() {
       var tip = sai2_esc_html(jxn.desc + ': ' + data.chrom + ':' + jxn.d.toLocaleString() + ' \u2192 ' + jxn.a.toLocaleString() + delta_txt);
       var oid_attr = sai2_esc_html(jxn.oid || '');
       var path_d = 'M ' + px1.toFixed(2) + ',' + y1.toFixed(2) + ' C ' + px1.toFixed(2) + ',' + cy.toFixed(2) + ' ' + px2.toFixed(2) + ',' + cy.toFixed(2) + ' ' + px2.toFixed(2) + ',' + y2.toFixed(2);
-      var grp_cls = is_ghost ? 'sai2-only-active sai2-interactive' : 'sai2-arc-grp sai2-interactive';
-      var dash_attr = (is_unm || is_ghost) ? ' stroke-dasharray="4,3"' : '';
-      var op_attr = is_unm ? ' stroke-opacity="0.55"' : '';
-      var style_attr = is_ghost ? ' style="display:none;"' : '';
+      var grp_cls = 'sai2-arc-grp sai2-interactive';
+      var dash_attr = is_unm ? ' stroke-dasharray="3,3"' : (is_complete_loss ? ' stroke-dasharray="5,3"' : '');
+      var op_attr = is_unm ? ' stroke-opacity="0.72"' : (is_complete_loss ? ' stroke-opacity="0.82"' : '');
 
-      svg_parts.push('<g class="' + grp_cls + '"' + style_attr + ' data-oids="' + oid_attr + '" data-tip="' + tip + '">');
+      svg_parts.push('<g class="' + grp_cls + '" data-oids="' + oid_attr + '" data-tip="' + tip + '">');
       svg_parts.push('<path d="' + path_d + '" fill="none" stroke="transparent" stroke-width="10"/>');
       svg_parts.push('<path d="' + path_d + '" fill="none" stroke="' + col + '" stroke-width="' + sw_str + '"' + dash_attr + op_attr + '/>');
       svg_parts.push('</g>');
@@ -3432,58 +3668,124 @@ function render_spliceai2_sashimi() {
         continue;
       }
       var vis_w = Math.min(x_right, px2) - Math.max(x_left, px1);
-      var is_changed_arc = is_alt && Math.abs(jxn.delta || 0) > 0.01;
-      if (vis_w < 36 || (!is_changed_arc && !is_ghost && vis_w < 44)) {
+      var is_changed_arc = is_alt && has_num_delta && Math.abs(jxn.delta) > 0.01;
+      if (vis_w < 36 || (!is_changed_arc && !is_complete_loss && vis_w < 44)) {
         continue;
       }
 
-      var t_cands = [jxn.tPref || 0.50, 0.50, 0.35, 0.65, 0.26, 0.74];
-      if (px1 < x_left + 18 || px2 > x_right - 18) {
-        var arc_w = px2 - px1;
-        var t_lo = sai2_solve_bezier_t((Math.max(px1, x_left + 18) - px1) / arc_w);
-        var t_hi = sai2_solve_bezier_t((Math.min(px2, x_right - 18) - px1) / arc_w);
-        if (t_hi > t_lo) {
-          t_cands.push((t_lo + t_hi) * 0.5, t_lo + (t_hi - t_lo) * 0.35, t_lo + (t_hi - t_lo) * 0.65);
+      var plain_txt;
+      var pill_html;
+      var pill_bg = '#ffffff';
+      var pill_txt_col = col;
+      var pill_border = '';
+      if (is_complete_loss) {
+        plain_txt = has_num_delta ? ((jxn.delta >= 0 ? '+' : '') + jxn.delta.toFixed(2)) : score_val.toFixed(2);
+        pill_html = sai2_esc_html(plain_txt);
+        pill_bg = '#f8fafc';
+        pill_txt_col = LOST_TXT_COL;
+        pill_border = ' stroke="' + LOST_COL + '" stroke-width="0.9" stroke-opacity="0.65"';
+      }
+      else if (is_partial_loss) {
+        var score_str = score_val.toFixed(2);
+        var delta_part = ' (' + jxn.delta.toFixed(2) + ')';
+        var dual_plain = score_str + delta_part;
+        var dual_half_w = Math.max(16, Math.round(dual_plain.length * 3.25 + 4));
+        if (vis_w >= Math.max(92, dual_half_w * 2 + 6)) {
+          plain_txt = dual_plain;
+          pill_html = '<tspan fill="' + col + '">' + sai2_esc_html(score_str) + '</tspan><tspan fill="' + LOST_TXT_COL + '">' + sai2_esc_html(delta_part) + '</tspan>';
         }
+        else {
+          plain_txt = score_str;
+          pill_html = sai2_esc_html(score_str);
+        }
+      }
+      else {
+        plain_txt = score_val.toFixed(2);
+        pill_html = sai2_esc_html(plain_txt);
       }
 
-      var chosen = null;
-      for (var tc = 0; tc < t_cands.length; tc++) {
-        var pt = sai2_bezier_pt(px1, y1, px1, cy, px2, cy, px2, y2, t_cands[tc]);
-        if (pt.x < x_left + 18 || pt.x > x_right - 18 || pt.y < y_top + 6 || pt.y > y_base - 8) {
-          continue;
-        }
-        var box = { x1: pt.x - 16, y1: pt.y - 8, x2: pt.x + 16, y2: pt.y + 8, cx: pt.x, cy: pt.y };
-        var overlaps = false;
-        for (var pb = 0; pb < placed_boxes.length; pb++) {
-          if (sai2_boxes_overlap(box, placed_boxes[pb])) {
-            overlaps = true;
-            break;
-          }
-        }
-        if (!overlaps) {
-          chosen = box;
-          break;
-        }
+      var half_w = Math.max(16, Math.round(plain_txt.length * 3.25 + 4));
+      var rect_w = half_w * 2 - 2;
+      if (vis_w < Math.max(36, rect_w + 4)) {
+        continue;
       }
-      if (chosen) {
-        if (!is_ghost) {
-          placed_boxes.push(chosen);
-        }
-        label_queue.push({ box: chosen, col: col, txt: score_val.toFixed(2), oid: oid_attr, tip: tip, ghost: is_ghost });
-      }
+
+      label_candidates.push({
+        priority: (is_alt && has_num_delta && jxn.delta > 0) ? 1 : 2,
+        px1: px1, y1: y1, px2: px2, y2: y2, cy: cy,
+        tPref: jxn.tPref || 0.50,
+        pillHtml: pill_html,
+        pillBg: pill_bg,
+        col: pill_txt_col,
+        halfW: half_w,
+        rectW: rect_w,
+        borderAttr: pill_border,
+        oid: oid_attr,
+        tip: tip
+      });
     }
 
     svg_parts.push('</g>');
 
+    // 2-pass pill placement outside clipPath: Pass 1 = gains (delta > 0), Pass 2 = losses & canonicals
+    for (var pass = 1; pass <= 2; pass++) {
+      for (var ci = 0; ci < label_candidates.length; ci++) {
+        var cand = label_candidates[ci];
+        if (cand.priority !== pass) {
+          continue;
+        }
+        var edge_pad = cand.halfW + 2;
+        var t_cands = [cand.tPref, 0.50, 0.35, 0.65, 0.26, 0.74];
+        if (cand.px1 < x_left + edge_pad || cand.px2 > x_right - edge_pad) {
+          var arc_w = cand.px2 - cand.px1;
+          var t_lo = sai2_solve_bezier_t((Math.max(cand.px1, x_left + edge_pad) - cand.px1) / arc_w);
+          var t_hi = sai2_solve_bezier_t((Math.min(cand.px2, x_right - edge_pad) - cand.px1) / arc_w);
+          if (t_hi > t_lo) {
+            t_cands.push((t_lo + t_hi) * 0.5, t_lo + (t_hi - t_lo) * 0.35, t_lo + (t_hi - t_lo) * 0.65);
+          }
+        }
+
+        var chosen = null;
+        for (var tc = 0; tc < t_cands.length; tc++) {
+          var pt = sai2_bezier_pt(cand.px1, cand.y1, cand.px1, cand.cy, cand.px2, cand.cy, cand.px2, cand.y2, t_cands[tc]);
+          if (pt.x < x_left + edge_pad || pt.x > x_right - edge_pad || pt.y < y_top + 6 || pt.y > y_base - 8) {
+            continue;
+          }
+          var box = { x1: pt.x - cand.halfW, y1: pt.y - 8, x2: pt.x + cand.halfW, y2: pt.y + 8, cx: pt.x, cy: pt.y };
+          var overlaps = false;
+          for (var pb = 0; pb < placed_boxes.length; pb++) {
+            if (sai2_boxes_overlap(box, placed_boxes[pb])) {
+              overlaps = true;
+              break;
+            }
+          }
+          if (!overlaps) {
+            chosen = box;
+            break;
+          }
+        }
+        if (chosen) {
+          placed_boxes.push(chosen);
+          label_queue.push({
+            box: chosen,
+            col: cand.col,
+            pillBg: cand.pillBg,
+            html: cand.pillHtml,
+            rectW: cand.rectW,
+            borderAttr: cand.borderAttr,
+            oid: cand.oid,
+            tip: cand.tip
+          });
+        }
+      }
+    }
+
     for (var li = 0; li < label_queue.length; li++) {
       var lbl = label_queue[li];
       var box_l = lbl.box;
-      var lbl_cls = lbl.ghost ? 'sai2-only-active sai2-interactive' : 'sai2-arc-grp sai2-interactive';
-      var lbl_style = lbl.ghost ? ' style="display:none;"' : '';
-      svg_parts.push('<g class="' + lbl_cls + '"' + lbl_style + ' data-oids="' + lbl.oid + '" data-tip="' + lbl.tip + '">');
-      svg_parts.push('<rect x="' + (box_l.cx - 15).toFixed(1) + '" y="' + (box_l.cy - 7.5).toFixed(1) + '" width="30" height="15" rx="2" fill="#ffffff" fill-opacity="0.96"/>');
-      svg_parts.push('<text x="' + box_l.cx.toFixed(1) + '" y="' + (box_l.cy + 3.5).toFixed(1) + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="10.5" font-weight="700" fill="' + lbl.col + '">' + lbl.txt + '</text>');
+      svg_parts.push('<g class="sai2-arc-grp sai2-interactive" data-oids="' + lbl.oid + '" data-tip="' + lbl.tip + '">');
+      svg_parts.push('<rect x="' + (box_l.cx - lbl.rectW * 0.5).toFixed(1) + '" y="' + (box_l.cy - 7.5).toFixed(1) + '" width="' + lbl.rectW + '" height="15" rx="2" fill="' + lbl.pillBg + '" fill-opacity="0.96"' + lbl.borderAttr + '/>');
+      svg_parts.push('<text x="' + box_l.cx.toFixed(1) + '" y="' + (box_l.cy + 3.5).toFixed(1) + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="10.5" font-weight="700" fill="' + lbl.col + '">' + lbl.html + '</text>');
       svg_parts.push('</g>');
     }
   }
@@ -3646,13 +3948,21 @@ function render_spliceai2_sashimi() {
       }
       var gw = item.r - item.l;
       if (item.exon.pseudo) {
-        svg_parts.push('<g class="sai2-arc-grp" data-oids="' + sai2_esc_html(item.exon.oid || '') + '">');
+        var pe_bot_tip = sai2_esc_html('Cryptic exon: ' + data.chrom + ':' + item.exon.start.toLocaleString() + '-' + item.exon.end.toLocaleString());
+        svg_parts.push('<g class="sai2-arc-grp sai2-interactive" data-oids="' + sai2_esc_html(item.exon.oid || '') + '" data-tip="' + pe_bot_tip + '">');
         svg_parts.push('<rect x="' + item.l.toFixed(1) + '" y="' + (gene_y - 6) + '" width="' + gw.toFixed(1) + '" height="12" fill="#fff5f5" stroke="' + EXT_RED + '" stroke-width="1.4" stroke-dasharray="3,2"/>');
         svg_parts.push('</g>');
       }
       else {
         var eh = item.exon.cds ? 13 : 7;
-        svg_parts.push('<rect x="' + item.l.toFixed(1) + '" y="' + (gene_y - eh / 2).toFixed(1) + '" width="' + gw.toFixed(1) + '" height="' + eh + '" fill="#1e293b"/>');
+        var g_ex_oids = get_sai2_exon_oids(item.exon);
+        if (g_ex_oids.length) {
+          var g_ex_tip = sai2_esc_html('Exon ' + item.exon.num + ' (' + data.chrom + ':' + item.exon.start.toLocaleString() + '-' + item.exon.end.toLocaleString() + ')');
+          svg_parts.push('<rect class="sai2-interactive" x="' + item.l.toFixed(1) + '" y="' + (gene_y - eh / 2).toFixed(1) + '" width="' + gw.toFixed(1) + '" height="' + eh + '" fill="#1e293b" data-oids="' + sai2_esc_html(g_ex_oids.join(',')) + '" data-tip="' + g_ex_tip + '"/>');
+        }
+        else {
+          svg_parts.push('<rect x="' + item.l.toFixed(1) + '" y="' + (gene_y - eh / 2).toFixed(1) + '" width="' + gw.toFixed(1) + '" height="' + eh + '" fill="#1e293b"/>');
+        }
       }
     }
     svg_parts.push('</g>');
@@ -3676,12 +3986,21 @@ function render_spliceai2_sashimi() {
       }
       last_lbl_x = vis_cx;
       if (l_item.exon.pseudo) {
-        svg_parts.push('<g class="sai2-arc-grp" data-oids="' + sai2_esc_html(l_item.exon.oid || '') + '">');
+        var pe_lbl_tip = sai2_esc_html('Cryptic exon: ' + data.chrom + ':' + l_item.exon.start.toLocaleString() + '-' + l_item.exon.end.toLocaleString());
+        svg_parts.push('<g class="sai2-arc-grp sai2-interactive" data-oids="' + sai2_esc_html(l_item.exon.oid || '') + '" data-tip="' + pe_lbl_tip + '">');
         svg_parts.push('<text x="' + vis_cx.toFixed(1) + '" y="' + (gene_y + 21) + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="10.5" font-weight="700" fill="' + EXT_RED + '">Pseudo-exon</text>');
         svg_parts.push('</g>');
       }
       else {
-        svg_parts.push('<text x="' + vis_cx.toFixed(1) + '" y="' + (gene_y + 21) + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="' + (compact_ex ? 10 : 11) + '" fill="#222222">' + (compact_ex ? ('Ex' + l_item.exon.num) : ('Exon ' + l_item.exon.num)) + '</text>');
+        var lbl_oids = get_sai2_exon_oids(l_item.exon);
+        var lbl_text = compact_ex ? ('Ex' + l_item.exon.num) : ('Exon ' + l_item.exon.num);
+        if (lbl_oids.length) {
+          var lbl_tip = sai2_esc_html('Exon ' + l_item.exon.num + ' (' + data.chrom + ':' + l_item.exon.start.toLocaleString() + '-' + l_item.exon.end.toLocaleString() + ')');
+          svg_parts.push('<text class="sai2-interactive" x="' + vis_cx.toFixed(1) + '" y="' + (gene_y + 21) + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="' + (compact_ex ? 10 : 11) + '" fill="#222222" data-oids="' + sai2_esc_html(lbl_oids.join(',')) + '" data-tip="' + lbl_tip + '">' + lbl_text + '</text>');
+        }
+        else {
+          svg_parts.push('<text x="' + vis_cx.toFixed(1) + '" y="' + (gene_y + 21) + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="' + (compact_ex ? 10 : 11) + '" fill="#222222">' + lbl_text + '</text>');
+        }
       }
     }
   }

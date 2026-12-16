@@ -28,9 +28,13 @@ function createHarness(options) {
   options = options || {};
   var elements = {};
   function makeEl(id, extra) {
+    var classStore = {};
     var el = {
       id: id,
       value: extra && extra.value !== undefined ? extra.value : '',
+      className: extra && extra.className !== undefined ? extra.className : '',
+      disabled: Boolean(extra && extra.disabled),
+      title: extra && extra.title !== undefined ? extra.title : '',
       innerHTML: '',
       textContent: '',
       style: {},
@@ -38,9 +42,16 @@ function createHarness(options) {
       children: [],
       firstChild: null,
       attributes: {},
+      parentElement: {
+        getBoundingClientRect: function() { return { left: 0, top: 0, width: 980, height: 386 }; }
+      },
+      getBoundingClientRect: function() { return { left: 0, top: 0, width: 980, height: 386 }; },
+      contains: function(node) { return node === el || Boolean(id === 'sai2_svg' && node && typeof node.closest === 'function'); },
       classList: {
-        add: function() {},
-        remove: function() {}
+        _store: classStore,
+        add: function(cls) { classStore[cls] = true; },
+        remove: function(cls) { delete classStore[cls]; },
+        contains: function(cls) { return Boolean(classStore[cls]); }
       },
       appendChild: function(child) {
         this.children.push(child);
@@ -70,7 +81,7 @@ function createHarness(options) {
         this.attributes[k] = String(v);
       },
       getAttribute: function(k) {
-        return this.attributes[k];
+        return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : undefined;
       },
       removeAttribute: function(k) {
         delete this.attributes[k];
@@ -100,11 +111,69 @@ function createHarness(options) {
 
   elements.sai2_svg = makeEl('sai2_svg');
   elements.sai2_scale_select = makeEl('sai2_scale_select', { value: options.scale || 'compressed' });
+  elements.sai2_strand_btn = makeEl('sai2_strand_btn');
+  elements.sai2_strand_btn_lbl = makeEl('sai2_strand_btn_lbl');
   elements.sai2_outcome_select = makeEl('sai2_outcome_select');
   elements.sai2_window_info = makeEl('sai2_window_info');
   elements.sai2_readout_left = makeEl('sai2_readout_left');
   elements.sai2_hover_tip = makeEl('sai2_hover_tip');
 
+  var cachedSvgMarkup = null;
+  var cachedSvgEls = [];
+  function parseRenderedSvgEls() {
+    var html = elements.sai2_svg.innerHTML || '';
+    if (html === cachedSvgMarkup) {
+      return cachedSvgEls;
+    }
+    cachedSvgMarkup = html;
+    cachedSvgEls = [];
+    var tagRe = /<(g|rect|text)\b([^>]*)>/g;
+    var attrRe = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
+    var m;
+    while ((m = tagRe.exec(html)) !== null) {
+      var attrs = {};
+      var a;
+      attrRe.lastIndex = 0;
+      while ((a = attrRe.exec(m[2])) !== null) {
+        attrs[a[1]] = a[2]
+          .replace(/&amp;/g, '&')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"')
+          .replace(/&#39;/g, "'");
+      }
+      var clsList = (attrs['class'] || '').split(/\s+/).filter(Boolean);
+      if (!clsList.length && !attrs['data-skipped-by'] && !attrs['data-oids']) {
+        continue;
+      }
+      (function(tagName, attrMap, clsArr) {
+        var node = {
+          tagName: tagName,
+          className: attrMap['class'] || '',
+          classes: clsArr,
+          style: { display: attrMap.style && attrMap.style.indexOf('display:none') !== -1 ? 'none' : '' },
+          attributes: Object.assign({}, attrMap),
+          dataset: {},
+          setAttribute: function(k, v) { this.attributes[k] = String(v); },
+          getAttribute: function(k) { return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null; },
+          closest: function(sel) {
+            if (sel === '.sai2-interactive' && clsArr.indexOf('sai2-interactive') !== -1) {
+              return node;
+            }
+            return null;
+          }
+        };
+        if (attrMap['data-oids'] !== undefined) { node.dataset.oids = attrMap['data-oids']; }
+        if (attrMap['data-tip'] !== undefined) { node.dataset.tip = attrMap['data-tip']; }
+        if (attrMap['data-skipped-by'] !== undefined) { node.dataset.skippedBy = attrMap['data-skipped-by']; }
+        cachedSvgEls.push(node);
+      })(m[1], attrs, clsList);
+    }
+    return cachedSvgEls;
+  }
+
+  var windowListeners = {};
+  var docListeners = {};
   var ajaxCalls = [];
   var ajaxSetupCalled = false;
   var timers = [];
@@ -165,7 +234,14 @@ function createHarness(options) {
       }
     },
     window: {
-      addEventListener: function() {},
+      addEventListener: function(type, fn) {
+        if (!windowListeners[type]) { windowListeners[type] = []; }
+        windowListeners[type].push(fn);
+      },
+      dispatchEvent: function(ev) {
+        var list = windowListeners[ev.type] || [];
+        for (var i = 0; i < list.length; i++) { list[i](ev); }
+      },
       requestAnimationFrame: function(cb) {
         rafQueue.push(cb);
         return rafQueue.length;
@@ -174,10 +250,34 @@ function createHarness(options) {
     document: {
       body: makeEl('body'),
       getElementById: function(id) { return elements[id] || null; },
-      querySelectorAll: function() { return []; },
+      querySelectorAll: function(sel) {
+        var els = parseRenderedSvgEls();
+        if (sel === '#sai2_svg .sai2-arc-grp') {
+          return els.filter(function(n) { return n.classes.indexOf('sai2-arc-grp') !== -1; });
+        }
+        if (sel === '#sai2_svg .sai2-only-active') {
+          return els.filter(function(n) { return n.classes.indexOf('sai2-only-active') !== -1; });
+        }
+        if (sel === '#sai2_svg .sai2-canon-exon[data-skipped-by]') {
+          return els.filter(function(n) {
+            return n.classes.indexOf('sai2-canon-exon') !== -1 && n.dataset.skippedBy !== undefined;
+          });
+        }
+        if (sel === '#sai2_svg .sai2-interactive') {
+          return els.filter(function(n) { return n.classes.indexOf('sai2-interactive') !== -1; });
+        }
+        return [];
+      },
       createElement: function(tag) { return makeEl(tag); },
       createElementNS: function(ns, tag) { return makeEl(tag); },
-      addEventListener: function() {}
+      addEventListener: function(type, fn) {
+        if (!docListeners[type]) { docListeners[type] = []; }
+        docListeners[type].push(fn);
+      },
+      dispatchEvent: function(ev) {
+        var list = docListeners[ev.type] || [];
+        for (var i = 0; i < list.length; i++) { list[i](ev); }
+      }
     },
     XMLSerializer: function() {
       this.serializeToString = function(node) {
@@ -352,11 +452,30 @@ runTest('Minus-strand Compressed View (flipped) renders GT donor & AG acceptor',
   assert.ok(accBases[13].x < accBases[14].x);
 });
 
-// 4. Minus-strand True Genomic Scale (unflipped): renders GRCh38 (+) AC & CT
-runTest('Minus-strand True Genomic Scale renders uncomplemented GRCh38 (+) AC & CT', function() {
+// 4. Independent Strand Switch & 2x2 matrix (Scale x Strand) on minus & plus strands
+runTest('Independent Strand Switch decouples orientation from scale and preserves strand_mode across reset/zoom', function() {
+  // (a) Initial state on '+' strand: button disabled & locked to 5'->3' (+); clicking toggle is no-op
+  var hPlus = createHarness({ scale: 'compressed' });
+  var plusData = {
+    chrom: 'chr7', pos: 250, ref: 'G', alt: 'A', strand: '+', cName: 'c.100+1G>A',
+    autoRegion: [90, 410], fullRegion: [80, 420],
+    exons: [
+      { num: 1, start: 100, end: 200, cds: true },
+      { num: 2, start: 300, end: 400, cds: true }
+    ],
+    outcomes: [], altJxns: [], refJxns: [], sites1D: []
+  };
+  hPlus.ctx.init_spliceai2_visual(plusData);
+  assert.strictEqual(hPlus.elements.sai2_strand_btn.disabled, true, '+ strand locks Strand button');
+  assert.ok(hPlus.elements.sai2_strand_btn.className.indexOf('sai2-btn-disabled') !== -1);
+  assert.strictEqual(hPlus.elements.sai2_strand_btn_lbl.textContent, "5'\u21923' (+)");
+  hPlus.ctx.toggle_spliceai2_strand();
+  assert.strictEqual(hPlus.ctx.is_sai2_flipped(), false, '+ strand stays unflipped even after toggle attempt');
+
+  // (b) Initial state on '-' strand in True Genomic Scale: starts in 5'->3' (-) transcript orientation
   var h = createHarness({ scale: 'genomic' });
   var data = {
-    chrom: 'chr1', pos: 299, ref: 'C', alt: 'T', strand: '-', cName: 'c.100+1G>A',
+    chrom: 'chr1', pos: 299, ref: 'C', alt: 'T', strand: '-', cName: 'c.100+1_veryLongVariantLabelForClampCheckG>A',
     autoRegion: [180, 320], fullRegion: [100, 400],
     exons: [
       { num: 2, start: 100, end: 200, cds: true },
@@ -365,26 +484,83 @@ runTest('Minus-strand True Genomic Scale renders uncomplemented GRCh38 (+) AC & 
     outcomes: [], altJxns: [], refJxns: [], sites1D: []
   };
   h.ctx.init_spliceai2_visual(data);
+  assert.strictEqual(h.elements.sai2_strand_btn.disabled, false, '- strand enables Strand button');
+  assert.strictEqual(h.elements.sai2_strand_btn_lbl.textContent, "5'\u21923' (\u2212)");
+  assert.strictEqual(h.ctx.sai2_state.strand_mode, 'transcript');
+
   var seq1 = makeChunkSeq(1, 500, { 201: 'C', 202: 'T', 298: 'A', 299: 'C' });
   h.ctx.sai2_state.seq_cache[0] = { start: 1, end: 500, seq: seq1 };
 
+  // Combo 3: True Genomic Scale + transcript (flipped) -> renders complemented GT donor on flipped scale + clamp <= 956 - 165
   h.ctx.sai2_state.view_min = 290;
   h.ctx.sai2_state.view_max = 310;
   h.ctx.render_spliceai2_sashimi();
+  var svgGenTx = h.elements.sai2_svg.innerHTML;
+  assert.ok(svgGenTx.indexOf("5&#39;\u21923&#39; (\u2212)") !== -1, 'True Genomic Scale + transcript shows 5->3 (-) ACGT');
+  assert.ok(svgGenTx.indexOf("5&#39; \u2192 3&#39; (\u2212 strand reversed)") !== -1);
+  var donTxBases = extractRenderedBases(svgGenTx);
+  assert.strictEqual(donTxBases[11].base, 'G');
+  assert.strictEqual(donTxBases[12].base, 'T');
+
+  // Check right clamp of cName label at var_x near right edge when unflipped
+  h.ctx.toggle_spliceai2_strand();
+  assert.strictEqual(h.ctx.sai2_state.strand_mode, 'genomic');
+  assert.strictEqual(h.elements.sai2_strand_btn_lbl.textContent, 'GRCh38 (+)');
+  assert.ok(h.elements.sai2_strand_btn.className.indexOf('sai2-btn-active') !== -1);
+
+  // Combo 4: True Genomic Scale + GRCh38 (+) genomic (unflipped) -> renders raw GRCh38 (+) AC & CT
   var svgDon = h.elements.sai2_svg.innerHTML;
   assert.ok(svgDon.indexOf('>GRCh38 (+)</text>') !== -1);
+  assert.ok(svgDon.indexOf('GRCh38 (+) (\u2212 strand gene)') !== -1);
   var donBases = extractRenderedBases(svgDon);
-  // Left-to-right: 290 is index 0 -> 298 is index 8 ('A'), 299 is index 9 ('C')
   assert.strictEqual(donBases[8].base, 'A');
   assert.strictEqual(donBases[9].base, 'C');
+
+  // Verify cName label x-coordinate stays clamped <= 956 - 165 - est_half_w
+  var estHalfW = Math.min(120, Math.max(26, data.cName.length * 2.7));
+  var lblM = /<text x="([0-9.]+)" y="14" text-anchor="middle"[^>]*>c\.100\+1_veryLong/.exec(svgDon);
+  assert.ok(lblM && parseFloat(lblM[1]) <= 956 - 165 - estHalfW + 0.11, 'cName label clamped clear of right header');
 
   h.ctx.sai2_state.view_min = 195;
   h.ctx.sai2_state.view_max = 215;
   h.ctx.render_spliceai2_sashimi();
   var accBases = extractRenderedBases(h.elements.sai2_svg.innerHTML);
-  // 201 is index 6 ('C'), 202 is index 7 ('T')
   assert.strictEqual(accBases[6].base, 'C');
   assert.strictEqual(accBases[7].base, 'T');
+
+  // Combo 2: Compressed View + GRCh38 (+) genomic (unflipped) -> preserves strand_mode & reset preserves strand_mode
+  h.elements.sai2_scale_select.value = 'compressed';
+  h.ctx.reset_spliceai2_zoom();
+  assert.strictEqual(h.ctx.sai2_state.strand_mode, 'genomic', 'reset_spliceai2_zoom preserves strand_mode');
+  assert.strictEqual(h.ctx.is_sai2_flipped(), false, 'Compressed + genomic remains unflipped');
+  assert.strictEqual(h.elements.sai2_strand_btn_lbl.textContent, 'GRCh38 (+)');
+
+  // Drag sign test: unflipped drag right (clientX +100) shifts view left (view_min decreases); flipped shifts right (view_min increases)
+  h.ctx.sai2_state.view_min = 200;
+  h.ctx.sai2_state.view_max = 300;
+  h.elements.sai2_svg.dispatchEvent({ type: 'mousedown', button: 0, clientX: 200, clientY: 100, target: h.elements.sai2_svg, preventDefault: function() {} });
+  h.ctx.window.dispatchEvent({ type: 'mousemove', clientX: 300, clientY: 100, buttons: 1 });
+  var unflippedMinAfterDrag = h.ctx.sai2_state.view_min;
+  h.ctx.window.dispatchEvent({ type: 'mouseup', target: h.elements.sai2_svg });
+  assert.ok(unflippedMinAfterDrag < 200, 'Unflipped drag right pans genomic coordinates left (sign = -1)');
+
+  h.ctx.toggle_spliceai2_strand();
+  assert.strictEqual(h.ctx.is_sai2_flipped(), true, 'Toggling back to transcript flips view again');
+  h.ctx.sai2_state.view_min = 200;
+  h.ctx.sai2_state.view_max = 300;
+  h.elements.sai2_svg.dispatchEvent({ type: 'mousedown', button: 0, clientX: 200, clientY: 100, target: h.elements.sai2_svg, preventDefault: function() {} });
+  h.ctx.window.dispatchEvent({ type: 'mousemove', clientX: 300, clientY: 100, buttons: 1 });
+  var flippedMinAfterDrag = h.ctx.sai2_state.view_min;
+  h.ctx.window.dispatchEvent({ type: 'mouseup', target: h.elements.sai2_svg });
+  assert.ok(flippedMinAfterDrag > 200, 'Flipped drag right pans genomic coordinates right (sign = +1)');
+
+  // Wheel anchor test: unflipped anchor near right moves view_min more than view_max left edge stays anchored
+  h.ctx.sai2_state.view_min = 200;
+  h.ctx.sai2_state.view_max = 300;
+  h.elements.sai2_scale_select.value = 'genomic';
+  h.ctx.toggle_spliceai2_strand(); // unflipped GRCh38 (+)
+  h.elements.sai2_svg.dispatchEvent({ type: 'wheel', ctrlKey: true, deltaY: -100, deltaMode: 0, clientX: 900, preventDefault: function() {} });
+  assert.ok(h.ctx.sai2_state.view_max < 300 && (h.ctx.sai2_state.view_min - 200) > (300 - h.ctx.sai2_state.view_max));
 });
 
 // 5. Per-segment >= 7.5 px/bp gating across uncomp / intron_comp boundary & zoomed-out hint
@@ -1598,6 +1774,209 @@ runTest('1D Sites (ALT) abolition-circle rule handles strong-site collapse, boun
     exported.innerHTML.indexOf('from 0.83 to 0.03 (\u0394 -0.80)') !== -1,
     'Exported SVG must retain exact raw 0.83 -> 0.03 tooltip'
   );
+});
+
+// 17. Greyed-out lost 2D junctions in Mutant (ALT): complete loss dashed slate, partial dual pill, unscored contrast, 2-pass pills & pan sweep
+runTest('Mutant (ALT) renders greyed-out complete losses, dual partial-loss pills, lighter unscored contrast, and bounded pills', function() {
+  var h = createHarness({ scale: 'genomic' });
+  var data = {
+    chrom: 'chr7', pos: 500, ref: 'G', alt: 'A', strand: '+', cName: 'c.100G>A',
+    autoRegion: [50, 1250], fullRegion: [50, 1250],
+    minDelta: 0.10,
+    exons: [
+      { num: 1, start: 100, end: 200, cds: true },
+      { num: 2, start: 400, end: 520, cds: true, skippedBy: ['o1'], altScale: 0.35 },
+      { num: 3, start: 700, end: 800, cds: true },
+      { num: 4, start: 1000, end: 1100, cds: true }
+    ],
+    outcomes: [
+      { id: 'o1', feat: 'Exon 2 skipping:', optLabel: 'Exon 2 skipping', jDelta: '+0.62', sDelta: '-0.84', jSub: '', desc: 'Exon 2 skipped' },
+      { id: 'l1', feat: 'Canonical loss (Exon 1->Exon 2):', optLabel: 'Ex1->Ex2 loss', jDelta: '-0.84', sDelta: '-0.84', jSub: '', desc: 'Complete loss' },
+      { id: 'l2', feat: 'Canonical loss (Exon 2->Exon 3):', optLabel: 'Ex2->Ex3 loss', jDelta: '-0.81', sDelta: '-0.81', jSub: '', desc: 'Abolished strong site' },
+      { id: 'l3', feat: 'Canonical loss (Exon 3->Exon 4):', optLabel: 'Ex3->Ex4 partial', jDelta: '-0.50', sDelta: '-0.20', jSub: '', desc: 'Partial canonical loss' },
+      { id: 'l4', feat: 'Non-canonical loss:', optLabel: 'Non-canonical loss', jDelta: '-0.30', sDelta: '-', jSub: '', desc: 'Partial non-canonical' }
+    ],
+    altJxns: [
+      // 1. Complete loss ghost (alt=0.01 < 0.02)
+      { d: 201, a: 399, score: 0.01, ref: 0.85, delta: -0.84, oid: 'l1', col: '#94a3b8', lostGhost: true, tPref: 0.65, desc: 'Canonical Exon 1->Exon 2' },
+      // 2. Non-ghost strong-site collapse (alt=0.04 <= 0.05 && ref=0.85 >= 0.50)
+      { d: 521, a: 699, score: 0.04, ref: 0.85, delta: -0.81, oid: 'l2', col: '#2b6cb0', tPref: 0.65, desc: 'Canonical Exon 2->Exon 3' },
+      // 3. Partial canonical loss (0.85 -> 0.35, delta -0.50)
+      { d: 801, a: 999, score: 0.35, ref: 0.85, delta: -0.50, oid: 'l3', col: '#2b6cb0', tPref: 0.65, desc: 'Canonical Exon 3->Exon 4' },
+      // 4. Partial non-canonical loss (#64748b, 0.55 -> 0.25, delta -0.30)
+      { d: 801, a: 980, score: 0.25, ref: 0.55, delta: -0.30, oid: 'l4', col: '#64748b', tPref: 0.35, desc: 'Non-canonical loss' },
+      // 5. Gained exon-skipping arc (Pass 1 priority over loss pills)
+      { d: 201, a: 699, score: 0.70, ref: 0.08, delta: 0.62, oid: 'o1', col: '#c53030', tPref: 0.50, desc: 'Exon 2 skipping' },
+      // 6. Unscored RefSeq context arc
+      { d: 1101, a: 1220, score: null, oid: '', unmeasured: true, desc: 'Annotated RefSeq junction' }
+    ],
+    refJxns: [
+      { d: 201, a: 399, score: 0.85, oid: 'l1', tPref: 0.65, desc: 'WT Canonical Exon 1->Exon 2' },
+      { d: 1101, a: 1220, score: null, oid: '', unmeasured: true, desc: 'Annotated RefSeq junction' }
+    ],
+    sites1D: []
+  };
+
+  h.ctx.init_spliceai2_visual(data);
+  var svgStr = h.elements.sai2_svg.innerHTML;
+
+  // Complete losses are always visible in greyed-out slate (#64748b, dashed 5,3), never display:none
+  assert.strictEqual(svgStr.indexOf('style="display:none;"'), -1, 'No 2D lost arcs hidden with display:none');
+  assert.ok(svgStr.indexOf('stroke="#64748b" stroke-width="1.80" stroke-dasharray="5,3" stroke-opacity="0.82"') !== -1, 'Greyed-out dashed complete-loss stroke emitted');
+  assert.ok(svgStr.indexOf('fill="#f8fafc" fill-opacity="0.96" stroke="#64748b" stroke-width="0.9" stroke-opacity="0.65"') !== -1, 'Slate-tinted pill border on complete loss');
+  assert.ok(svgStr.indexOf('fill="#475569">-0.84</text>') !== -1, 'Complete loss pill displays signed delta -0.84 using residual score');
+  assert.ok(svgStr.indexOf('fill="#475569">-0.81</text>') !== -1, 'Strong-site non-ghost collapse renders as complete loss -0.81');
+  assert.ok(svgStr.indexOf('Lost, \u0394 -0.84, from 0.85 to 0.01') !== -1, 'Tooltip preserves exact 0.85 -> 0.01 score');
+
+  // Partial losses emit single solid arc + dual-colored pill when wide enough
+  assert.ok(svgStr.indexOf('stroke="#2b6cb0"') !== -1);
+  assert.ok(svgStr.indexOf('<tspan fill="#2b6cb0">0.35</tspan><tspan fill="#475569"> (-0.50)</tspan>') !== -1, 'Canonical partial loss renders dual pill');
+  assert.ok(svgStr.indexOf('<tspan fill="#64748b">0.25</tspan><tspan fill="#475569"> (-0.30)</tspan>') !== -1, 'Non-canonical partial loss preserves #64748b');
+
+  // Unscored RefSeq arcs use distinct lighter #cbd5e1 dashed stroke and zero numeric pill
+  assert.ok(svgStr.indexOf('stroke="#cbd5e1" stroke-width="1.15" stroke-dasharray="3,3" stroke-opacity="0.72"') !== -1, 'Unscored RefSeq arcs stay visually lighter (#cbd5e1)');
+
+  // Inline ALT legend uses #64748b for Lost delta and #cbd5e1 for Unscored
+  assert.ok(svgStr.indexOf('>Lost \u0394</text>') !== -1);
+  assert.ok(svgStr.indexOf('>Unscored</text>') !== -1);
+
+  // Wild-Type (REF) track stays untouched with WT 0.85 (#718096) and never emits ALT Lost label
+  assert.ok(svgStr.indexOf('WT Canonical Exon 1-&gt;Exon 2') !== -1);
+  assert.ok(svgStr.indexOf('(WT 0.85)') !== -1);
+
+  // Pan sweep: verify every emitted pill rect fits cleanly inside [x_left + 3, x_right - 3]
+  var pillRe = /<rect x="([0-9.-]+)" y="[0-9.-]+" width="([0-9.-]+)" height="15" rx="2" fill="#(?:ffffff|f8fafc)"/g;
+  [50, 120, 260, 420].forEach(function(shift) {
+    h.ctx.sai2_state.view_min = 50 + shift;
+    h.ctx.sai2_state.view_max = 1250 + shift;
+    h.ctx.render_spliceai2_sashimi();
+    var pSvg = h.elements.sai2_svg.innerHTML;
+    pillRe.lastIndex = 0;
+    var pm;
+    while ((pm = pillRe.exec(pSvg)) !== null) {
+      var rx = parseFloat(pm[1]);
+      var rw = parseFloat(pm[2]);
+      assert.ok(rx >= 64 + 3 - 0.11, 'Pill left edge >= x_left + 3 during pan (' + rx + ')');
+      assert.ok(rx + rw <= 956 - 3 + 0.11, 'Pill right edge <= x_right - 3 during pan (' + (rx + rw) + ')');
+    }
+  });
+
+  // Narrow span fallback hides (-0.50) delta suffix when vis_w < 92 but keeps score 0.35
+  h.ctx.sai2_state.view_min = -4000;
+  h.ctx.sai2_state.view_max = 8000;
+  h.ctx.render_spliceai2_sashimi();
+  var narrowSvg = h.elements.sai2_svg.innerHTML;
+  assert.strictEqual(narrowSvg.indexOf('<tspan fill="#2b6cb0">0.35</tspan>'), -1, 'Narrow partial-loss arc omits wide dual pill cleanly');
+});
+
+// 18. Interactive click-to-filter in #sai2_svg vs >4 px drag-to-pan
+runTest('Click-to-filter toggles outcomes from arcs, exons, pseudo-exons, and 1D sites while preserving auto-view and drag-to-pan', function() {
+  var h = createHarness({ scale: 'compressed' });
+  var data = {
+    chrom: 'chr7', pos: 2500, ref: 'G', alt: 'A', strand: '+', cName: 'c.300G>A',
+    autoRegion: [950, 5150], fullRegion: [950, 5150],
+    exons: [
+      { num: 1, start: 1000, end: 1100, cds: true },
+      { num: 2, start: 2000, end: 2100, cds: true, skippedBy: ['o1'], altScale: 0.35 },
+      { num: 'PE', start: 2450, end: 2550, cds: false, pseudo: true, oid: 'o2', col: '#0f766e', wt: 0.0, alt: 0.40 },
+      { num: 3, start: 5000, end: 5100, cds: true, exts: [{ start: 4980, end: 4999, oid: 'o1,o2', bp: 20, score: 0.55 }] }
+    ],
+    outcomes: [
+      { id: 'o1', feat: 'Exon 2 skipping:', optLabel: 'Exon 2 skipping', jDelta: '+0.65', sDelta: '-0.80', jSub: '', desc: 'chr7:1101->4999' },
+      { id: 'o2', feat: 'Cryptic exon (Exon 2-Exon 3):', optLabel: 'Pseudo-exon', jDelta: '+0.40', sDelta: '+0.40', jSub: '', desc: 'chr7:2450-2550' }
+    ],
+    altJxns: [
+      { d: 1101, a: 4999, score: 0.70, ref: 0.05, delta: 0.65, oid: 'o1', col: '#c53030', tPref: 0.50, desc: 'Exon 2 skipping' },
+      { d: 2101, a: 2449, score: 0.40, ref: 0.00, delta: 0.40, oid: 'o2', col: '#0f766e', tPref: 0.50, desc: 'PE leg' },
+      { d: 1101, a: 1999, score: null, oid: '', unmeasured: true, desc: 'Unscored RefSeq' }
+    ],
+    refJxns: [],
+    sites1D: [
+      { pos: 2101, type: 'don', ref: 0.90, alt: 0.10, oids: ['o1'] }
+    ]
+  };
+
+  h.ctx.init_spliceai2_visual(data);
+  var interactiveEls = h.ctx.document.querySelectorAll('#sai2_svg .sai2-interactive');
+  assert.ok(interactiveEls.length > 0);
+
+  function simClick(target) {
+    h.elements.sai2_svg.dispatchEvent({ type: 'mousedown', button: 0, clientX: 200, clientY: 120, target: target, preventDefault: function() {} });
+    h.ctx.window.dispatchEvent({ type: 'mouseup', target: target });
+  }
+
+  function findEl(pred) {
+    for (var i = 0; i < interactiveEls.length; i++) {
+      if (pred(interactiveEls[i])) { return interactiveEls[i]; }
+    }
+    return null;
+  }
+
+  var arcO1 = findEl(function(n) { return n.tagName === 'g' && n.classes.indexOf('sai2-arc-grp') !== -1 && n.dataset.oids === 'o1' && n.dataset.tip.indexOf('Exon 2 skipping:') === 0; });
+  var skippedCanonEx2 = findEl(function(n) { return n.tagName === 'rect' && n.classes.indexOf('sai2-canon-exon') !== -1 && n.dataset.oids === 'o1'; });
+  var neutralCanonEx1 = findEl(function(n) { return n.tagName === 'rect' && n.classes.indexOf('sai2-canon-exon') !== -1 && !n.dataset.oids; });
+  var pseudoBottom = findEl(function(n) { return n.tagName === 'g' && n.dataset.oids === 'o2' && n.dataset.tip.indexOf('Cryptic exon:') === 0; });
+  var extMulti = findEl(function(n) { return n.tagName === 'g' && n.dataset.oids === 'o1,o2'; });
+  var site1D = findEl(function(n) { return n.tagName === 'g' && n.dataset.tip && n.dataset.tip.indexOf('1D ') === 0; });
+  var unscoredArc = findEl(function(n) { return n.tagName === 'g' && n.classes.indexOf('sai2-arc-grp') !== -1 && n.dataset.oids === ''; });
+
+  assert.ok(arcO1 && skippedCanonEx2 && neutralCanonEx1 && pseudoBottom && extMulti && site1D && unscoredArc);
+  assert.strictEqual(neutralCanonEx1.classes.indexOf('sai2-arc-grp'), -1, 'Canonical exons must never use sai2-arc-grp dimming');
+
+  // 1. Click a nested child whose closest('.sai2-interactive') resolves to arcO1 -> filters o1 & preserves is_auto_view
+  var nestedArcChild = { closest: function(sel) { return arcO1.closest(sel); } };
+  simClick(nestedArcChild);
+  assert.strictEqual(h.ctx.sai2_state.filter_oid, 'o1');
+  assert.strictEqual(h.elements.sai2_outcome_select.value, 'o1');
+  assert.strictEqual(h.elements.sai2_outcome_select.classList.contains('sai2-select-active'), true);
+  assert.strictEqual(h.ctx.sai2_state.is_auto_view, true, 'Click-to-filter preserves is_auto_view');
+  var arcGrps = h.ctx.document.querySelectorAll('#sai2_svg .sai2-arc-grp');
+  var o2Arc = arcGrps.filter(function(n) { return n.dataset.oids === 'o2'; })[0];
+  assert.strictEqual(o2Arc.style.opacity, '0.15', 'Unselected outcome dims to 0.15');
+
+  // 2. Click background resets back to 'all'
+  simClick(h.elements.sai2_svg);
+  assert.strictEqual(h.ctx.sai2_state.filter_oid, 'all');
+  assert.strictEqual(h.elements.sai2_outcome_select.value, 'all');
+  assert.strictEqual(h.elements.sai2_outcome_select.classList.contains('sai2-select-active'), false);
+  assert.strictEqual(o2Arc.style.opacity, '1');
+
+  // 3. Click affected canonical exon Exon 2 -> selects o1; click neutral Exon 1 -> resets to 'all'
+  simClick(skippedCanonEx2);
+  assert.strictEqual(h.ctx.sai2_state.filter_oid, 'o1');
+  simClick(neutralCanonEx1);
+  assert.strictEqual(h.ctx.sai2_state.filter_oid, 'all');
+
+  // 4. Click bottom pseudo-exon -> selects o2; click unscored arc -> resets to 'all'
+  simClick(pseudoBottom);
+  assert.strictEqual(h.ctx.sai2_state.filter_oid, 'o2');
+  simClick(unscoredArc);
+  assert.strictEqual(h.ctx.sai2_state.filter_oid, 'all');
+
+  // 5. Click 1D site -> selects o1; click dimmed non-matching o2 -> resets to 'all'
+  simClick(site1D);
+  assert.strictEqual(h.ctx.sai2_state.filter_oid, 'o1');
+  simClick(pseudoBottom);
+  assert.strictEqual(h.ctx.sai2_state.filter_oid, 'all');
+
+  // 6. Multi-oid element cycles o1 -> o2 -> o1; clicking matching single-oid element toggles off to 'all'
+  simClick(extMulti);
+  assert.strictEqual(h.ctx.sai2_state.filter_oid, 'o1');
+  simClick(extMulti);
+  assert.strictEqual(h.ctx.sai2_state.filter_oid, 'o2');
+  simClick(extMulti);
+  assert.strictEqual(h.ctx.sai2_state.filter_oid, 'o1');
+  simClick(arcO1);
+  assert.strictEqual(h.ctx.sai2_state.filter_oid, 'all');
+
+  // 7. Drag > 4 px pans viewport, clears is_auto_view, and does NOT trigger click-to-filter
+  var initViewMin = h.ctx.sai2_state.view_min;
+  h.elements.sai2_svg.dispatchEvent({ type: 'mousedown', button: 0, clientX: 200, clientY: 120, target: arcO1, preventDefault: function() {} });
+  h.ctx.window.dispatchEvent({ type: 'mousemove', clientX: 230, clientY: 120, buttons: 1 });
+  h.ctx.window.dispatchEvent({ type: 'mouseup', target: arcO1 });
+  assert.strictEqual(h.ctx.sai2_state.filter_oid, 'all', 'Drag > 4 px must NOT trigger click-to-filter');
+  assert.strictEqual(h.ctx.sai2_state.is_auto_view, false, 'Drag > 4 px clears is_auto_view');
+  assert.ok(h.ctx.sai2_state.view_min < initViewMin, 'Drag > 4 px pans view');
 });
 
 console.log('All ' + passed + ' SpliceAI2 A/C/G/T Node.js tests passed!');
