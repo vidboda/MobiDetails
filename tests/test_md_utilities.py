@@ -727,11 +727,12 @@ def test_getdbNSFP_results():
     ('absplice', 0.0678, '#FF6020'),
     ('absplice', 0.2678, '#FF0000'),
     ('spliceai2', 0.0000, '#00A020'),
-    ('spliceai2', 0.1000, '#00A020'),
-    ('spliceai2', 0.1100, '#FFA020'),
-    ('spliceai2', 0.2500, '#FFA020'),
-    ('spliceai2', 0.2600, '#FF6020'),
-    ('spliceai2', 0.5000, '#FF6020'),
+    ('spliceai2', 0.0900, '#00A020'),
+    ('spliceai2', 0.1000, '#FFA020'),
+    ('spliceai2', 0.2400, '#FFA020'),
+    ('spliceai2', 0.2500, '#FF6020'),
+    ('spliceai2', 0.4900, '#FF6020'),
+    ('spliceai2', 0.5000, '#FF0000'),
     ('spliceai2', 0.5100, '#FF0000')
 ))
 def test_get_splice_predictor_color(predictor, value, result_color):
@@ -3829,7 +3830,7 @@ def test_spliceai2_thresholds_yaml_dynamic(monkeypatch):
     assert raised_res is not None
     assert raised_res['outcomes'] == []
     assert md_utilities._get_spliceai2_abolished_anchors(
-        vv_tx['exons'] if False else [
+        [
             {'start': 1000, 'end': 1100, 'c5': 1101, 'c3': None},
             {'start': 2000, 'end': 2100, 'c5': 2101, 'c3': 1999},
         ],
@@ -4007,6 +4008,218 @@ def test_spliceai2_outcome_additive_ui_fields():
     assert r3_out['consequence'].startswith('from 0.85 to 0.40')
     assert r3_out['shortPhase'] == ''
     assert r3_out['desc'] == '{0}, {1}'.format(r3_out['coord'], r3_out['consequence'])
+
+
+def test_spliceai2_blind_audit_backend_fixes(monkeypatch):
+    # 1. Exitron + 2-bp deletion: excised indel cancels so frame matches -101 bp and SVG trunc bp == -101
+    vv_exit = {
+        'tx_start': 1000,
+        'tx_end': 3200,
+        'exons': [
+            {'num': 1, 'start': 1000, 'end': 1100},
+            {'num': 2, 'start': 2000, 'end': 2200},
+            {'num': 3, 'start': 3000, 'end': 3200},
+        ],
+    }
+    row_exit = _make_sai2_row('chr7', 2080, 'ATG', 'A', '+', summary='0.60', overrides={
+        53: '0.60', 56: '0.02', 59: '0.62', 62: str(2050 - 2080), 65: str(2150 - 2080),
+    })
+    res_exit = md_utilities.parse_spliceai2_record(row_exit, 2080, 'ATG', 'A', '+', vv_exit, 'NM_000001.1', 'c.150_151del')
+    assert res_exit['outcomes'][0]['consequence'].startswith('-101 bp intra-exonic splicing')
+    assert res_exit['outcomes'][0]['shortPhase'] == 'frameshift'
+    ex2_exit = [e for e in res_exit['exons'] if e['num'] == 2][0]
+    assert ex2_exit['truncs'][0]['bp'] == -101
+
+    # 2. Terminal exon exitrons (Exon 1 with c3=None and Exon 3 with c5=None)
+    row_ex1_exit = _make_sai2_row('chr7', 1050, 'A', 'G', '+', summary='0.45', overrides={
+        53: '0.45', 56: '0.00', 59: '0.45', 62: '-30', 65: '30',
+    })
+    res_ex1_exit = md_utilities.parse_spliceai2_record(row_ex1_exit, 1050, 'A', 'G', '+', vv_exit, 'NM_000001.1')
+    assert res_ex1_exit['outcomes'][0]['feat'] == 'Internal exon deletion (Exon 1):'
+    assert res_ex1_exit['outcomes'][0]['shortPhase'] == 'frameshift'
+    assert [e for e in res_ex1_exit['exons'] if e['num'] == 1][0]['truncs'][0]['bp'] == -61
+
+    row_ex3_exit = _make_sai2_row('chr7', 3100, 'A', 'G', '+', summary='0.45', overrides={
+        53: '0.45', 56: '0.00', 59: '0.45', 62: '-30', 65: '30',
+    })
+    res_ex3_exit = md_utilities.parse_spliceai2_record(row_ex3_exit, 3100, 'A', 'G', '+', vv_exit, 'NM_000001.1')
+    assert res_ex3_exit['outcomes'][0]['feat'] == 'Internal exon deletion (Exon 3):'
+    assert [e for e in res_ex3_exit['exons'] if e['num'] == 3][0]['truncs'][0]['bp'] == -61
+
+    # 3. Single-anchored junction with unannotated partner emits empty phase/shortPhase (partner exon size unknown)
+    row_unann = _make_sai2_row('chr7', 1101, 'G', 'A', '+', summary='0.50', overrides={
+        53: '0.50', 56: '0.00', 59: '0.50', 62: '12', 65: '1400',
+    })
+    res_unann = md_utilities.parse_spliceai2_record(row_unann, 1101, 'G', 'A', '+', vv_exit, 'NM_000001.1')
+    assert res_unann['outcomes'][0]['feat'] == "Novel 3'ss from Exon 1 (+12 bp 5'ss):"
+    assert res_unann['outcomes'][0]['phase'] == ''
+    assert res_unann['outcomes'][0]['shortPhase'] == ''
+
+    # 4. Monotonic YAML thresholds & missing YAML keys in get_splice_predictor_color
+    monkeypatch.setitem(md_utilities.predictor_thresholds, 'spliceai2_sub_min', 0.15)
+    monkeypatch.setitem(md_utilities.predictor_thresholds, 'spliceai2_min', 0.10)
+    monkeypatch.setitem(md_utilities.predictor_thresholds, 'spliceai2_mid', 0.08)
+    monkeypatch.setitem(md_utilities.predictor_thresholds, 'spliceai2_max', 0.06)
+    sub_m, t_m, t_md, t_mx = md_utilities._get_spliceai2_thresholds()
+    assert sub_m == 0.10 and t_m == 0.10 and t_md == 0.10 and t_mx == 0.10
+    row_mono = _make_sai2_row('chr7', 2000, 'G', 'A', '+', summary='0.12', overrides={
+        17: '0.12', 20: '0.90', 23: '0.78', 26: '201',               # DL at Exon 2 c5 (2201)
+        53: '0.12', 56: '0.00', 59: '0.12', 62: '-899', 65: '999',   # Exon 2 skip (1101->2999)
+    })
+    monkeypatch.setitem(md_utilities.predictor_thresholds, 'spliceai2_sub_min', 0.15)
+    monkeypatch.setitem(md_utilities.predictor_thresholds, 'spliceai2_min', 0.10)
+    monkeypatch.setitem(md_utilities.predictor_thresholds, 'spliceai2_mid', 0.25)
+    monkeypatch.setitem(md_utilities.predictor_thresholds, 'spliceai2_max', 0.50)
+    res_mono = md_utilities.parse_spliceai2_record(row_mono, 2000, 'G', 'A', '+', vv_exit, 'NM_000001.1')
+    assert len(res_mono['outcomes']) == 1 and res_mono['outcomes'][0]['feat'] == 'Exon 2 skipping:'
+    assert res_mono['outcomes'][0]['sDelta'] == '-0.12'
+
+    monkeypatch.delitem(md_utilities.predictor_thresholds, 'spliceai2_min')
+    monkeypatch.delitem(md_utilities.predictor_thresholds, 'spliceai2_mid')
+    monkeypatch.delitem(md_utilities.predictor_thresholds, 'spliceai2_max')
+    assert md_utilities.get_splice_predictor_color('spliceai2', 0.10) == '#FFA020'
+    assert md_utilities.get_splice_predictor_color('spliceai2', 0.25) == '#FF6020'
+    assert md_utilities.get_splice_predictor_color('spliceai2', 0.50) == '#FF0000'
+    monkeypatch.undo()
+
+    # 5. Rule 1 PE checks mrna_bp >= 15 after deletion and credits flanking exon rescue height
+    vv_pe_flank = {
+        'tx_start': 1000,
+        'tx_end': 5200,
+        'exons': [
+            {'num': 1, 'start': 1000, 'end': 1100},
+            {'num': 2, 'start': 3000, 'end': 3100},
+            {'num': 3, 'start': 5000, 'end': 5200},
+        ],
+    }
+    pos_pe_del = 2000
+    row_pe_shrink = _make_sai2_row('chr7', pos_pe_del, 'A' * 15, 'A', '+', summary='0.60', overrides={
+        53: '0.50', 56: '0.00', 59: '0.50', 62: str(1101 - pos_pe_del), 65: str(2000 - pos_pe_del),
+        54: '0.55', 57: '0.00', 60: '0.55', 63: str(2022 - pos_pe_del), 66: str(2999 - pos_pe_del),
+    })
+    res_pe_shrink = md_utilities.parse_spliceai2_record(row_pe_shrink, pos_pe_del, 'A' * 15, 'A', '+', vv_pe_flank, 'NM_000001.1')
+    assert not any(o['feat'].startswith('Cryptic exon') for o in res_pe_shrink['outcomes'])
+
+    row_pe_rescue = _make_sai2_row('chr7', 2000, 'A', 'G', '+', summary='0.75', overrides={
+        53: '0.60', 56: '0.00', 59: '0.60', 62: str(1101 - 2000), 65: str(1900 - 2000),
+        54: '0.70', 57: '0.00', 60: '0.70', 63: str(2000 - 2000), 66: str(2999 - 2000),
+        68: '0.65', 71: '0.90', 74: '0.25', 77: str(1101 - 2000), 80: str(2999 - 2000),
+        69: '0.65', 72: '0.90', 75: '0.25', 78: str(3101 - 2000), 81: str(4999 - 2000),
+    })
+    res_pe_rescue = md_utilities.parse_spliceai2_record(row_pe_rescue, 2000, 'A', 'G', '+', vv_pe_flank, 'NM_000001.1')
+    ex2_rescue = [e for e in res_pe_rescue['exons'] if e['num'] == 2][0]
+    assert ex2_rescue['altScale'] > 0.30
+    assert ex2_rescue['lostBy'] == ['l1', 'l2']
+
+    # 6. Skip + extension with net_bp <= 0 still retains check PTC in phase
+    vv_skip_ext = {
+        'tx_start': 1000,
+        'tx_end': 5100,
+        'exons': [
+            {'num': 1, 'start': 1000, 'end': 1100},
+            {'num': 2, 'start': 2000, 'end': 2099},  # 100 bp
+            {'num': 3, 'start': 5000, 'end': 5100},
+        ],
+    }
+    row_skip_ext = _make_sai2_row('chr7', 1101, 'G', 'A', '+', summary='0.70', overrides={
+        53: '0.70', 56: '0.00', 59: '0.70', 62: '10', 65: str(4999 - 1101),  # -100 + 10 = -90 bp (in-frame + +10 ext)
+    })
+    res_skip_ext = md_utilities.parse_spliceai2_record(row_skip_ext, 1101, 'G', 'A', '+', vv_skip_ext, 'NM_000001.1')
+    assert 'check PTC' in res_skip_ext['outcomes'][0]['phase']
+
+    # 7. Sub-threshold canonical JL (0 < delta < sai2_min and alt < 0.02) stays in altJxns & overlapping JG+JL avoids dupes
+    row_dup_sub = _make_sai2_row('chr7', 2000, 'A', 'G', '+', summary='0.20', overrides={
+        53: '0.20', 56: '0.15', 59: '0.35', 62: str(1101 - 2000), 65: str(2999 - 2000),  # JG Ex1->Ex3
+        68: '0.09', 71: '0.09', 74: '0.00', 77: str(1101 - 2000), 80: str(1999 - 2000),  # canon JL delta=0.09 alt=0.00
+        69: '0.25', 72: '0.30', 75: '0.05', 78: str(1101 - 2000), 81: str(2999 - 2000),  # non-canon JL overlaps JG Ex1->Ex3
+    })
+    res_dup_sub = md_utilities.parse_spliceai2_record(row_dup_sub, 2000, 'A', 'G', '+', vv_exit, 'NM_000001.1')
+    alt_pairs = [(j['d'], j['a']) for j in res_dup_sub['plotData']['altJxns'] if not j.get('unmeasured')]
+    ref_pairs = [(j['d'], j['a']) for j in res_dup_sub['plotData']['refJxns'] if not j.get('unmeasured')]
+    assert (1101, 1999) in alt_pairs
+    assert alt_pairs.count((1101, 2999)) == 1
+    assert ref_pairs.count((1101, 2999)) == 1
+
+    # 8. SpliceAI2Bed: lazy TabixError during list(), mixed malformed row 0 + BED6, and '.' antisense strand guard
+    class _LazyBoomTb(object):
+        def querys(self, query):
+            def _gen():
+                yield ['chr7', '1', '2']
+                raise md_utilities.tabix.TabixError('lazy decode err')
+            return _gen()
+
+    class _MixedBedTb(object):
+        def querys(self, query):
+            return iter([
+                ['chr7', '10', '20'],
+                ['chr7', '10', '20', 'ENSG1', '0', ' - '],
+            ])
+
+    monkeypatch.setattr(md_utilities, 'send_error_email', lambda *a, **kw: None)
+    monkeypatch.setattr(md_utilities, 'prepare_email_html', lambda *a, **kw: '')
+    monkeypatch.setattr(md_utilities.tabix, 'open', lambda path: _LazyBoomTb())
+    lazy_res = md_utilities.get_value_from_tabix_file(
+        'SpliceAI2Bed', '/fake/snv/spliceai2_covered.bed.gz', {'chr': '7', 'pos': 15, 'ref': 'A', 'alt': 'G'}, {'strand': '+'}
+    )
+    assert isinstance(lazy_res, str) and 'Match failed in SpliceAI2Bed' in lazy_res
+
+    monkeypatch.setattr(md_utilities.tabix, 'open', lambda path: _MixedBedTb())
+    assert md_utilities.get_value_from_tabix_file(
+        'SpliceAI2Bed', '/fake/snv/spliceai2_covered.bed.gz', {'chr': '7', 'pos': 15, 'ref': 'A', 'alt': 'G'}, {'strand': '+'}
+    ) == 0
+    assert md_utilities.get_value_from_tabix_file(
+        'SpliceAI2Bed', '/fake/snv/spliceai2_covered.bed.gz', {'chr': '7', 'pos': 15, 'ref': 'A', 'alt': 'G'}, {'strand': '-'}
+    ) == 1
+
+    class _DotStrandTb(object):
+        def querys(self, query):
+            return iter([['chr7', '15', 'A', 'G', '.'] + ['0'] * 78 + ['0.80']])
+
+    monkeypatch.setattr(md_utilities.tabix, 'open', lambda path: _DotStrandTb())
+    vf_dot = {'strand': '+'}
+    dot_rec = md_utilities.get_value_from_tabix_file(
+        'SpliceAI2', '/fake/snv/chr7.filtered.tsv.bgz', {'chr': '7', 'pos': 15, 'pos_ref': 'A', 'pos_alt': 'G', 'ref': 'A', 'alt': 'G'}, vf_dot
+    )
+    assert dot_rec == 'No match in SpliceAI2'
+    assert vf_dot.get('_sai2_antisense') is None
+
+    # 9. find_spliceai2_alt_transcripts skips OOB NM_alt and adjusts Trigger b2 extensions for indels
+    curr_tx = {
+        'tx_start': 1000,
+        'tx_end': 5000,
+        'exons': [
+            {'num': 1, 'start': 1000, 'end': 1100},
+            {'num': 2, 'start': 4000, 'end': 4200},
+        ],
+    }
+    alt_map = {
+        'NM_009999.1': {
+            'tx_start': 3000,
+            'tx_end': 6000,
+            'exons': [
+                {'num': 1, 'start': 3000, 'end': 3100},
+                {'num': 2, 'start': 4000, 'end': 4200},
+            ],
+        },
+        'NM_008888.1': {
+            'tx_start': 1000,
+            'tx_end': 5000,
+            'exons': [
+                {'num': 1, 'start': 1000, 'end': 1100},
+                {'num': 2, 'start': 2000, 'end': 2100},
+                {'num': 3, 'start': 4000, 'end': 4200},
+            ],
+        },
+    }
+    row_alt_indel = _make_sai2_row('chr7', 2101, 'GT', 'G', '+', summary='0.55', overrides={
+        53: '0.55', 56: '0.01', 59: '0.56', 62: '16', 65: str(3999 - 2101),  # +16 bp ext - 1 bp del at 2102 = +15 bp
+    })
+    alt_hits = md_utilities.find_spliceai2_alt_transcripts(
+        row_alt_indel, 2101, 'GT', 'G', '+', curr_tx, alt_map, current_transcript='NM_001111.1'
+    )
+    assert [h['refseq'] for h in alt_hits] == ['NM_008888.1']
+    assert '+15 bp, in-frame' in alt_hits[0]['summary']
+
 
 
 ## Deprecated - function managed by missense_visual API, not used in MobiDetails anymore

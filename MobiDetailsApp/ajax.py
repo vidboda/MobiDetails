@@ -3199,9 +3199,9 @@ def spliceai2_seq():
     start_raw = request.form.get('start', '').strip()
     end_raw = request.form.get('end', '').strip()
     if not (
-        re.match(r'^(?:[1-9]|1[0-9]|2[0-2]|X|Y|M)\Z', chrom_raw) and
-        re.match(r'^[1-9]\d{0,9}\Z', start_raw) and
-        re.match(r'^[1-9]\d{0,9}\Z', end_raw)
+        re.match(r'^(?:[1-9]|1[0-9]|2[0-2]|X|Y|M)\Z', chrom_raw, re.ASCII) and
+        re.match(r'^[1-9]\d{0,9}\Z', start_raw, re.ASCII) and
+        re.match(r'^[1-9]\d{0,9}\Z', end_raw, re.ASCII)
     ):
         return jsonify({'error': 'Invalid chromosome or coordinate parameters'}), 400
     start_int = int(start_raw)
@@ -3290,6 +3290,7 @@ def spliceai2_create_alt_tx():
     variant_ghgvs = 'variant {0}'.format(source_variant_id)
 
     db = None
+    db_released = False
     try:
         db = get_db()
         if db is None:
@@ -3344,12 +3345,14 @@ def spliceai2_create_alt_tx():
             (gene_symbol, target_refseq)
         )
         res_gene = curs.fetchone()
-        if not res_gene:
+        if not res_gene or not isinstance(res_gene['refseq'], str) or not res_gene['refseq']:
             return jsonify({
                 'mobidetails_error': 'Transcript {0} for gene {1} is not available for variant annotation in MobiDetails.'.format(
                     target_refseq, gene_symbol
                 )
             }), 400
+        # Rebind from DB row so zero client input flows into create_var_vv SQL formatting
+        target_refseq = res_gene['refseq']
 
         # Short-circuit if variant is already annotated on the target transcript
         curs.execute(
@@ -3378,8 +3381,19 @@ def spliceai2_create_alt_tx():
                 'already_exists': True
             })
 
+        # Release pooled DB connection before VariantValidator HTTP I/O
+        _safe_rollback(db)
+        close_db()
+        db = None
+        db_released = True
+
         # Query VariantValidator /auth_all on DB-verified GRCh38 genomic HGVS
-        vv_base_url = md_utilities.get_vv_api_url('browser')
+        try:
+            vv_base_url = md_utilities.get_vv_api_url('browser')
+        except Exception:
+            return jsonify({
+                'mobidetails_error': 'VariantValidator is currently unavailable. Please retry later.'
+            }), 502
         allowed_vv_urls = tuple(md_utilities.urls['rest_vv_browser'].values())
         if not vv_base_url or vv_base_url not in allowed_vv_urls:
             return jsonify({
@@ -3450,6 +3464,13 @@ def spliceai2_create_alt_tx():
                     variant_ghgvs
                 )
             }), 502
+
+        # Re-acquire pooled DB connection after VV network I/O completes
+        db_released = False
+        db = get_db()
+        if db is None:
+            return jsonify({'mobidetails_error': 'Database connection unavailable.'}), 503
+        curs = db.cursor(cursor_factory=psycopg2.extras.DictCursor)
 
         # Resolve user context without mutating global g.user for anonymous sessions
         current_user = getattr(g, 'user', None)
@@ -3527,4 +3548,5 @@ def spliceai2_create_alt_tx():
             )
         }), 500
     finally:
-        close_db()
+        if not db_released:
+            close_db()

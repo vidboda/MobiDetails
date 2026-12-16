@@ -252,7 +252,7 @@ def test_get_method_rejected_405(ajax_env):
 def test_csrf_protection_enforced(ajax_env, monkeypatch):
     ajax_mod, is_real = ajax_env
     # Verify route source is not marked @csrf.exempt
-    with open(AJAX_PATH, 'r') as fh:
+    with open(AJAX_PATH, 'r', encoding='utf-8') as fh:
         src = fh.read()
     idx = src.index("def spliceai2_seq")
     preceding = src[max(0, idx - 250):idx]
@@ -419,7 +419,7 @@ def test_parse_spliceai2_record_exposes_ref_alt_in_plot_data():
     except Exception:
         # Fallback static verification when PyYAML/Flask deps are absent in minimal test VM
         mdu_path = os.path.join(REPO_ROOT, 'MobiDetailsApp', 'md_utilities.py')
-        with open(mdu_path, 'r') as fh:
+        with open(mdu_path, 'r', encoding='utf-8') as fh:
             src = fh.read()
         assert "'ref': ref_seq.upper()" in src
         assert "'alt': alt_seq.upper()" in src
@@ -439,6 +439,51 @@ def test_parse_spliceai2_record_exposes_ref_alt_in_plot_data():
     assert res is not None
     assert res['plotData']['ref'] == 'G'
     assert res['plotData']['alt'] == 'A'
+
+
+def test_unicode_digits_rejected_400(ajax_env, monkeypatch):
+    ajax_mod, is_real = ajax_env
+    client = _make_client(ajax_mod, is_real)
+    monkeypatch.setattr(ajax_mod.os.path, 'isfile', lambda p: True)
+    resp = client.post('/spliceai2_seq', data={
+        'chrom': '7',
+        'start': '1\u0660\u0660',
+        'end': '120',
+    })
+    assert resp.status_code == 400
+
+
+def test_mid_slice_exception_closes_2bit_handle(ajax_env, monkeypatch):
+    ajax_mod, is_real = ajax_env
+    client = _make_client(ajax_mod, is_real)
+    monkeypatch.setattr(ajax_mod.os.path, 'isfile', lambda p: True)
+
+    class _ExplodingChrom(object):
+        def __len__(self):
+            return 1000
+
+        def __getitem__(self, sl):
+            raise IOError('corrupt 2bit slice')
+
+    class _TrackingTwoBit(dict):
+        def __init__(self, path):
+            super(_TrackingTwoBit, self).__init__({'chr7': _ExplodingChrom()})
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    holder = []
+
+    def _fake_twobit(path):
+        tb = _TrackingTwoBit(path)
+        holder.append(tb)
+        return tb
+
+    monkeypatch.setattr(ajax_mod.twobitreader, 'TwoBitFile', _fake_twobit)
+    resp = client.post('/spliceai2_seq', data={'chrom': '7', 'start': '1', 'end': '20'})
+    assert resp.status_code == 503
+    assert len(holder) == 1 and holder[0].closed is True
 
 
 if __name__ == '__main__':

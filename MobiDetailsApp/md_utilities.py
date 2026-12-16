@@ -848,16 +848,31 @@ def get_value_from_tabix_file(text, tabix_file, var, variant_features, db=None):
         )
         return 'Match failed in {}'.format(text)
     if text == 'SpliceAI2Bed':
-        bed_records = list(records)
-        # if the coverage BED provides BED6 strand (col 5), count only intervals on the transcript strand
+        try:
+            bed_records = list(records)
+        except Exception as e:
+            send_error_email(
+                prepare_email_html(
+                    'MobiDetails error',
+                    """
+                    <p>A tabix failed</p><p>tabix {0} {1}<br />for variant:{2} with args: {3}</p>
+                    """.format(
+                        tabix_file, query, var, e.args
+                    )
+                ),
+                '[MobiDetails - Tabix Error]'
+            )
+            return 'Match failed in {}'.format(text)
+        # if any row provides BED6 strand (col 5 in +/-), count only intervals on the transcript strand
         # otherwise fall back to total record count for legacy BED3 files
-        if isinstance(variant_features, dict) and \
-                'strand' in variant_features and \
-                variant_features['strand'] in ('+', '-') and \
-                bed_records and len(bed_records[0]) >= 6:
+        vf_strand = None
+        if variant_features is not None and hasattr(variant_features, '__contains__') and 'strand' in variant_features:
+            vf_strand = variant_features['strand']
+        has_bed6 = any(len(rec) >= 6 and str(rec[5]).strip() in ('+', '-') for rec in bed_records)
+        if vf_strand in ('+', '-') and has_bed6:
             same_strand_count = 0
             for rec in bed_records:
-                if len(rec) >= 6 and rec[5] == variant_features['strand']:
+                if len(rec) >= 6 and str(rec[5]).strip() == vf_strand:
                     same_strand_count += 1
             return same_strand_count
         return len(bed_records)
@@ -1001,9 +1016,9 @@ def get_value_from_tabix_file(text, tabix_file, var, variant_features, db=None):
                     return record
                 sai2_sum_col = int(external_tools['SpliceAI2']['summary_score_col'])
                 # Keep the record matching the transcript strand; also track strong opposite-strand hits
-                if len(record) > 4 and record[4] == variant_features['strand']:
+                if len(record) > sai2_sum_col and record[4] == variant_features['strand']:
                     sai2_matched = record
-                elif len(record) > sai2_sum_col:
+                elif len(record) > sai2_sum_col and record[4] in ('+', '-'):
                     try:
                         if float(record[sai2_sum_col]) >= float(predictor_thresholds.get('spliceai2_mid', 0.25)):
                             sai2_antisense = record
@@ -1215,6 +1230,16 @@ def get_splice_predictor_color(predictor, val):
     # returns an html color depending on spliceai score
     if val != '.':
         value = float(val)
+        if predictor == 'spliceai2':
+            _, t_min, t_mid, t_max = _get_spliceai2_thresholds()
+            if value >= t_max:
+                return predictor_colors['max']
+            elif value >= t_mid:
+                return predictor_colors['mid_effect']
+            elif value >= t_min:
+                return predictor_colors['small_effect']
+            else:
+                return predictor_colors['min']
         if value > predictor_thresholds['{0}_max'.format(predictor)]:
             return predictor_colors['max']
         elif value > predictor_thresholds['{0}_mid'.format(predictor)]:
@@ -3338,7 +3363,7 @@ def _load_spliceai2_genes_index(tsv_path):
         return cached[1]
     by_chrom_strand = {}
     try:
-        with open(tsv_path, 'r') as tsv_file:
+        with open(tsv_path, 'r', encoding='utf-8') as tsv_file:
             for raw_line in tsv_file:
                 line = raw_line.strip()
                 if not line or line.startswith('#'):
@@ -3481,7 +3506,7 @@ def get_gene_exons_from_vv_json(gene_symbol, transcript, ncbi_chr, allowed_trans
         with open('{0}{1}.json'.format(
             local_files['variant_validator']['abs_path'],
             gene_symbol
-        )) as json_file:
+        ), 'r', encoding='utf-8') as json_file:
             vv_json = json.load(json_file)
     except (IOError, ValueError):
         return None, {}
@@ -3696,12 +3721,14 @@ _SAI2_ARC_VISIBLE_MIN = 0.02
 
 
 def _get_spliceai2_thresholds():
-    return (
-        float(predictor_thresholds.get('spliceai2_sub_min', 0.05)),
-        float(predictor_thresholds.get('spliceai2_min', 0.1)),
-        float(predictor_thresholds.get('spliceai2_mid', 0.25)),
-        float(predictor_thresholds.get('spliceai2_max', 0.5))
-    )
+    sub_min = float(predictor_thresholds.get('spliceai2_sub_min', 0.05))
+    t_min = float(predictor_thresholds.get('spliceai2_min', 0.1))
+    t_mid = float(predictor_thresholds.get('spliceai2_mid', 0.25))
+    t_max = float(predictor_thresholds.get('spliceai2_max', 0.5))
+    sub_min = min(sub_min, t_min)
+    t_mid = max(t_mid, t_min)
+    t_max = max(t_max, t_mid)
+    return (sub_min, t_min, t_mid, t_max)
 
 
 def _get_spliceai2_abolished_anchors(tx_exons, active_1d, jxn_losses, var_start, var_end):
@@ -3836,6 +3863,7 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
             'maxInGain': 0.0,
             'maxOutGain': 0.0,
             'skippedBy': [],
+            'lostBy': [],
             'exts': [],
             'truncs': []
         })
@@ -3875,7 +3903,9 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
             return 'non-coding'
         if 'frameshift' in tag_val:
             return 'frameshift'
-        return 'in-frame'
+        if 'frame-preserving' in tag_val or 'in-frame' in tag_val:
+            return 'in-frame'
+        return ''
 
     def _split_sai2_desc(coord_str, desc_str):
         prefix_comma = '{0}, '.format(coord_str)
@@ -4048,10 +4078,14 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                     intr_lo = min(tx_exons[donor_idx]['end'], tx_exons[acceptor_idx]['end'])
                     intr_hi = max(tx_exons[donor_idx]['start'], tx_exons[acceptor_idx]['start'])
                     flank_ok = abs(j_up['aPos'] - j_up['dPos']) >= 20 and abs(j_dn['aPos'] - j_dn['dPos']) >= 20
-                    if 15 <= ref_span <= 1000 and flank_ok and pe_start > intr_lo and pe_end < intr_hi:
-                        mrna_bp = ref_span + _vcf_indel_seg_adj(pos_int, ref_seq, alt_seq, pe_start, pe_end)
+                    mrna_bp = ref_span + _vcf_indel_seg_adj(pos_int, ref_seq, alt_seq, pe_start, pe_end)
+                    if 15 <= ref_span <= 1000 and mrna_bp >= 15 and flank_ok and pe_start > intr_lo and pe_end < intr_hi:
                         used_gain_idx.add(idx_up)
                         used_gain_idx.add(idx_dn)
+                        if j_up['alt'] > tx_exons[donor_idx]['maxOutGain']:
+                            tx_exons[donor_idx]['maxOutGain'] = j_up['alt']
+                        if j_dn['alt'] > tx_exons[acceptor_idx]['maxInGain']:
+                            tx_exons[acceptor_idx]['maxInGain'] = j_dn['alt']
                         out_counter += 1
                         outcome_id = 'o{0}'.format(out_counter)
                         arc_color = '#c53030' if out_counter == 1 else '#0f766e'
@@ -4225,10 +4259,22 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                         if had_wt_pair_loss or had_wt_1d_site:
                             continue
 
-            is_exitron = (
-                not donor_outside and not acceptor_outside and not intra_ins
-                and donor_idx != -1 and acceptor_idx == donor_idx
-                and ((strand == '+' and jg['dPos'] < jg['aPos']) or (strand == '-' and jg['dPos'] > jg['aPos']))
+            is_forward_coords = (
+                (strand == '+' and jg['dPos'] < jg['aPos']) or
+                (strand == '-' and jg['dPos'] > jg['aPos'])
+            )
+            exitron_idx = -1
+            if not donor_outside and not acceptor_outside and not intra_ins and is_forward_coords:
+                if donor_idx != -1 and acceptor_idx == donor_idx:
+                    exitron_idx = donor_idx
+                else:
+                    for ex_i, ex_obj in enumerate(tx_exons):
+                        if ex_obj['start'] < jg['dPos'] < ex_obj['end'] and ex_obj['start'] < jg['aPos'] < ex_obj['end']:
+                            exitron_idx = ex_i
+                            break
+            is_exitron = exitron_idx != -1
+            is_valid_forward_jxn = is_forward_coords and (
+                is_exitron or not (donor_idx != -1 and acceptor_idx != -1 and acceptor_idx < donor_idx)
             )
 
             out_counter += 1
@@ -4242,10 +4288,10 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
             # record exon extensions, truncations, and rescuing gains for valid in-bounds junctions
             donor_ext_adj = 0
             acceptor_ext_adj = 0
-            if not donor_outside and not acceptor_outside and not intra_ins:
+            if not donor_outside and not acceptor_outside and not intra_ins and is_valid_forward_jxn:
                 if is_exitron:
                     add_exon_trunc(
-                        tx_exons[donor_idx],
+                        tx_exons[exitron_idx],
                         min(jg['dPos'], jg['aPos']),
                         max(jg['dPos'], jg['aPos']),
                         outcome_id,
@@ -4331,13 +4377,9 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                 else:
                     desc = '{0}:{1}->{2}, 0 bp canonical junction reinforcement'.format(chrom, jg['dPos'], jg['aPos'])
             elif is_exitron:
-                ex_num = tx_exons[donor_idx]['num']
+                ex_num = tx_exons[exitron_idx]['num']
                 excised_bp = abs(jg['aPos'] - jg['dPos']) + 1
-                adj = _vcf_indel_seg_adj(
-                    pos_int, ref_seq, alt_seq,
-                    min(jg['dPos'], jg['aPos']), max(jg['dPos'], jg['aPos'])
-                )
-                net_bp = -max(1, excised_bp + adj)
+                net_bp = -excised_bp
                 feat = 'Internal exon deletion (Exon {0}):'.format(ex_num)
                 opt_label = 'Exon {0} internal deletion ({1} bp, {2})'.format(
                     ex_num, _sai2_signed_int(net_bp), get_short_phase(net_bp)
@@ -4407,7 +4449,10 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                 )
                 if jg['ref'] >= _SAI2_BASAL_WT_MIN:
                     desc += ', basal WT skipping'
-                phase_tag = get_phase_tag(net_bp, net_bp > 0)
+                phase_tag = get_phase_tag(
+                    net_bp,
+                    bool((donor_shift and donor_shift > 0) or (acceptor_shift and acceptor_shift > 0))
+                )
             elif donor_idx != -1 and donor_shift == 0 and acceptor_idx == donor_idx + 1 and acceptor_shift:
                 ex_num = tx_exons[acceptor_idx]['num']
                 shift_bp = acceptor_shift + acceptor_ext_adj
@@ -4434,7 +4479,7 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                     )
                 if jg['ref'] >= _SAI2_BASAL_WT_MIN:
                     desc += ', basal WT usage'
-                phase_tag = get_phase_tag(shift_bp, shift_bp > 0)
+                phase_tag = get_phase_tag(shift_bp, bool(acceptor_shift > 0))
             elif acceptor_idx != -1 and acceptor_shift == 0 and donor_idx != -1 and acceptor_idx == donor_idx + 1 and donor_shift:
                 ex_num = tx_exons[donor_idx]['num']
                 shift_bp = donor_shift + donor_ext_adj
@@ -4461,7 +4506,7 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                     )
                 if jg['ref'] >= _SAI2_BASAL_WT_MIN:
                     desc += ', basal WT usage'
-                phase_tag = get_phase_tag(shift_bp, shift_bp > 0)
+                phase_tag = get_phase_tag(shift_bp, bool(donor_shift > 0))
             elif donor_idx != -1 and acceptor_idx == donor_idx + 1 and donor_shift and acceptor_shift:
                 donor_net = donor_shift + donor_ext_adj
                 acceptor_net = acceptor_shift + acceptor_ext_adj
@@ -4479,7 +4524,7 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                 )
                 if jg['ref'] >= _SAI2_BASAL_WT_MIN:
                     desc += ', basal WT usage'
-                phase_tag = get_phase_tag(net_bp, net_bp > 0)
+                phase_tag = get_phase_tag(net_bp, bool(donor_shift > 0 or acceptor_shift > 0))
             elif d_is_pe and acceptor_idx == -1:
                 feat = "Novel 3'ss from Cryptic exon ({0}->{1}):".format(
                     _sai2_signed_int(jg['dDist']), _sai2_signed_int(jg['aDist'])
@@ -4509,7 +4554,6 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                     desc = '{0}:{1}->{2}, {3} bp at Exon {4} 5\'ss to unannotated 3\'ss'.format(
                         chrom, jg['dPos'], jg['aPos'], _sai2_signed_int(shift_bp), ex_num
                     )
-                    phase_tag = get_phase_tag(shift_bp, shift_bp > 0)
             elif acceptor_idx != -1 and donor_idx == -1:
                 ex_num = tx_exons[acceptor_idx]['num']
                 shift_bp = (acceptor_shift or 0) + acceptor_ext_adj
@@ -4525,7 +4569,6 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                     desc = '{0}:{1}->{2}, unannotated 5\'ss to {3} bp at Exon {4} 3\'ss'.format(
                         chrom, jg['dPos'], jg['aPos'], _sai2_signed_int(shift_bp), ex_num
                     )
-                    phase_tag = get_phase_tag(shift_bp, shift_bp > 0)
             else:
                 span_bp = abs(jg['aPos'] - jg['dPos']) + 1
                 feat = 'Junction gain ({0}->{1}):'.format(
@@ -4589,7 +4632,6 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                 canon_lost_donors.add(jl['dPos'])
                 canon_lost_acceptors.add(jl['aPos'])
 
-        loss_key_map = {}
         for jl in jxn_losses:
             donor_idx, donor_shift = _find_spliceai2_exon_site(
                 jl['dPos'], tx_exons, strand, tx_start, tx_end, 'don'
@@ -4747,7 +4789,7 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                 })
             jl['oid'] = loss_id
             jl['shortDesc'] = feat.rstrip(':')
-            loss_key_map[(jl['dPos'], jl['aPos'])] = jl
+            loss_key_map.setdefault((jl['dPos'], jl['aPos']), jl)
 
         # compute linear-usage ALT exon height scaling ONLY for skipped exons or exons losing both flanking junctions
         # flanking anchor exons stay at 1.0; cubing cancels max_gene_count on SpliceAI2's u^(1/3) junction scale
@@ -4768,6 +4810,11 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                 side_retentions.append(min(1.0, out_ratio))
             if side_retentions:
                 exon['altScale'] = round(max(_SAI2_EXON_MIN_HEIGHT_SCALE, min(1.0, max(side_retentions))), 3)
+                if both_flanks_lost and exon['altScale'] < 0.999:
+                    for flank_jl in (in_jl, out_jl):
+                        f_oid = flank_jl.get('oid') if flank_jl else ''
+                        if f_oid and f_oid not in exon['lostBy']:
+                            exon['lostBy'].append(f_oid)
 
         # ------------------------------------------------------------------
         # Rule 4: 1D fallback when dominant 1D site (delta >= sai2_min) is not covered by any emitted 2D outcome
@@ -4952,28 +4999,28 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
 
     # populate canonical junctions across contiguous local_exons for Sashimi anatomical context
     # measured losses use real TSV scores; unchanged RefSeq junctions are marked unmeasured (no fake 0.95)
-    emitted_loss_oids = set()
+    gained_pairs = set((jx['d'], jx['a']) for jx in alt_jxns)
+    ref_pairs = set((jx['d'], jx['a']) for jx in ref_jxns)
+    emitted_loss_pairs = set()
     if not is_oob_guard and min_req is not None and max_req is not None:
         for idx in range(min_req, max_req):
             donor_canon = tx_exons[idx]['c5']
             acceptor_canon = tx_exons[idx + 1]['c3']
-            jl = loss_key_map.get((donor_canon, acceptor_canon))
+            canon_pair = (donor_canon, acceptor_canon)
+            jl = loss_key_map.get(canon_pair)
             canon_label = 'Canonical Exon {0}->Exon {1}'.format(
                 tx_exons[idx]['num'], tx_exons[idx + 1]['num']
             )
-            already_gained = False
-            for jx in alt_jxns:
-                if jx['d'] == donor_canon and jx['a'] == acceptor_canon:
-                    already_gained = True
-                    break
+            already_gained = canon_pair in gained_pairs
             if jl is not None:
                 loss_id = jl.get('oid', '')
-                if loss_id:
-                    emitted_loss_oids.add(loss_id)
-                ref_jxns.append({
-                    'd': donor_canon, 'a': acceptor_canon, 'score': jl['ref'], 'oid': loss_id,
-                    'tPref': 0.65, 'desc': 'WT {0}'.format(canon_label)
-                })
+                emitted_loss_pairs.add(canon_pair)
+                if canon_pair not in ref_pairs:
+                    ref_jxns.append({
+                        'd': donor_canon, 'a': acceptor_canon, 'score': jl['ref'], 'oid': loss_id,
+                        'tPref': 0.65, 'desc': 'WT {0}'.format(canon_label)
+                    })
+                    ref_pairs.add(canon_pair)
                 if not already_gained:
                     if jl['alt'] >= _SAI2_ARC_VISIBLE_MIN:
                         alt_jxns.append({
@@ -4988,6 +5035,13 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                             'delta': -jl['delta'], 'oid': loss_id, 'col': '#94a3b8',
                             'lostGhost': True, 'tPref': 0.65, 'desc': canon_label
                         })
+                    else:
+                        # sub-threshold canonical JL drop (< 0.02): still emit scored canonical context arc
+                        alt_jxns.append({
+                            'd': donor_canon, 'a': acceptor_canon, 'score': jl['alt'], 'ref': jl['ref'],
+                            'delta': -jl['delta'], 'oid': '', 'col': '#2b6cb0',
+                            'tPref': 0.65, 'desc': canon_label
+                        })
             elif not already_gained:
                 ref_jxns.append({
                     'd': donor_canon, 'a': acceptor_canon, 'score': None, 'oid': '',
@@ -5001,12 +5055,15 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
     # emit WT + residual/lost arcs for retained non-canonical or unannotated losses so SVG filtering never blanks
     for jl in jxn_losses:
         loss_id = jl.get('oid')
-        if loss_id and loss_id not in emitted_loss_oids:
+        jl_pair = (jl['dPos'], jl['aPos'])
+        if loss_id and jl_pair not in gained_pairs and jl_pair not in emitted_loss_pairs:
             loss_desc = jl.get('shortDesc', 'Junction')
-            ref_jxns.append({
-                'd': jl['dPos'], 'a': jl['aPos'], 'score': jl['ref'], 'oid': loss_id,
-                'tPref': 0.58, 'desc': 'WT {0}'.format(loss_desc)
-            })
+            if jl_pair not in ref_pairs:
+                ref_jxns.append({
+                    'd': jl['dPos'], 'a': jl['aPos'], 'score': jl['ref'], 'oid': loss_id,
+                    'tPref': 0.58, 'desc': 'WT {0}'.format(loss_desc)
+                })
+                ref_pairs.add(jl_pair)
             if jl['alt'] >= _SAI2_ARC_VISIBLE_MIN:
                 alt_jxns.append({
                     'd': jl['dPos'], 'a': jl['aPos'], 'score': jl['alt'], 'ref': jl['ref'],
@@ -5019,7 +5076,7 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                     'delta': -jl['delta'], 'oid': loss_id, 'col': '#94a3b8',
                     'lostGhost': True, 'tPref': 0.58, 'desc': loss_desc
                 })
-            emitted_loss_oids.add(loss_id)
+            emitted_loss_pairs.add(jl_pair)
 
     # map each genomic (type, pos) endpoint to all outcome IDs (o1.., l1..) that use that splice site
     site_oids = {}
@@ -5119,6 +5176,8 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                 item['altScale'] = exon['altScale']
             if exon.get('skippedBy'):
                 item['skippedBy'] = exon['skippedBy']
+            if exon.get('lostBy'):
+                item['lostBy'] = exon['lostBy']
             if exon.get('exts'):
                 item['exts'] = [
                     {
@@ -5312,6 +5371,8 @@ def find_spliceai2_alt_transcripts(
             continue
 
         alt_a = _build_sai2_tx_anchors(alt_tx_info, strand)
+        if var_end < alt_a['tx_start'] or var_start > alt_a['tx_end']:
+            continue
         alt_abolished = _get_spliceai2_abolished_anchors(
             alt_a['exons'], active_1d, jxn_losses, var_start, var_end
         )
@@ -5372,14 +5433,19 @@ def find_spliceai2_alt_transcripts(
                     if jxn['delta'] > max_delta:
                         max_delta = jxn['delta']
                     affected_exon_sigs.add(('shift_don', d_ex['c3'], d_ex['c5']))
+                    d_net_shift = d_shift
+                    if d_shift > 0 and jxn['sign'] > 0:
+                        ext_start = (d_ex['end'] + 1) if strand == '+' else (jxn['dPos'] + 1)
+                        ext_end = (jxn['dPos'] - 1) if strand == '+' else (d_ex['start'] - 1)
+                        d_net_shift = d_shift + _vcf_indel_seg_adj(pos_int, ref_seq, alt_seq, ext_start, ext_end)
                     b2_don_prefix = '' if jxn['sign'] > 0 else 'Loss of '
                     ev_desc = "{0}Exon {1} 5'ss shift ({2} bp, {3}; {4} {5})".format(
-                        b2_don_prefix, d_ex['num'], _sai2_signed_int(d_shift),
-                        short_phase(d_shift), jxn['short'], jxn['sTxt']
+                        b2_don_prefix, d_ex['num'], _sai2_signed_int(d_net_shift),
+                        short_phase(d_net_shift), jxn['short'], jxn['sTxt']
                     )
                     events.append((
                         jxn['delta'], 2,
-                        'b2_don_{0}_{1}'.format(d_ex['num'], d_shift),
+                        'b2_don_{0}_{1}'.format(d_ex['num'], d_net_shift),
                         ev_desc
                     ))
             if a_idx != -1 and a_shift:
@@ -5389,14 +5455,19 @@ def find_spliceai2_alt_transcripts(
                     if jxn['delta'] > max_delta:
                         max_delta = jxn['delta']
                     affected_exon_sigs.add(('shift_acc', a_ex['c3'], a_ex['c5']))
+                    a_net_shift = a_shift
+                    if a_shift > 0 and jxn['sign'] > 0:
+                        ext_start = (jxn['aPos'] + 1) if strand == '+' else (a_ex['end'] + 1)
+                        ext_end = (a_ex['start'] - 1) if strand == '+' else (jxn['aPos'] - 1)
+                        a_net_shift = a_shift + _vcf_indel_seg_adj(pos_int, ref_seq, alt_seq, ext_start, ext_end)
                     b2_acc_prefix = '' if jxn['sign'] > 0 else 'Loss of '
                     ev_desc = "{0}Exon {1} 3'ss shift ({2} bp, {3}; {4} {5})".format(
-                        b2_acc_prefix, a_ex['num'], _sai2_signed_int(a_shift),
-                        short_phase(a_shift), jxn['short'], jxn['sTxt']
+                        b2_acc_prefix, a_ex['num'], _sai2_signed_int(a_net_shift),
+                        short_phase(a_net_shift), jxn['short'], jxn['sTxt']
                     )
                     events.append((
                         jxn['delta'], 2,
-                        'b2_acc_{0}_{1}'.format(a_ex['num'], a_shift),
+                        'b2_acc_{0}_{1}'.format(a_ex['num'], a_net_shift),
                         ev_desc
                     ))
 

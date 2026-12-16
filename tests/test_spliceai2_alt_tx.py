@@ -67,6 +67,7 @@ class FakeDB(object):
         self.cursor_obj = FakeCursor(fetchone_seq, execute_error=execute_error)
         self._rollback_error = rollback_error
         self.rolled_back = False
+        self.rollback_count = 0
         self.committed = False
 
     def cursor(self, cursor_factory=None):
@@ -74,6 +75,7 @@ class FakeDB(object):
 
     def rollback(self):
         self.rolled_back = True
+        self.rollback_count += 1
         if self._rollback_error is not None:
             raise self._rollback_error
 
@@ -95,7 +97,7 @@ def _extract_api_variant_route_rule():
 
 
 def _extract_md_gene_route_rule():
-    with open(MD_PATH, 'r') as fh:
+    with open(MD_PATH, 'r', encoding='utf-8') as fh:
         src = fh.read()
     match_obj = re.search(
         r"@bp\.route\('(/gene/<string:gene_symbol>)',\s*methods=\['GET',\s*'POST'\]\)\s*"
@@ -402,6 +404,12 @@ def test_get_method_rejected_405(ajax_env):
 
 def test_csrf_missing_rejected_400(ajax_env, monkeypatch):
     ajax_mod, is_real = ajax_env
+    with open(AJAX_PATH, 'r', encoding='utf-8') as fh:
+        src = fh.read()
+    idx = src.index("def spliceai2_create_alt_tx")
+    preceding = src[max(0, idx - 250):idx]
+    assert 'csrf.exempt' not in preceding
+
     close_counter = []
     db_obj = FakeDB([
         dict(SRC_VAR_ROW),
@@ -604,7 +612,7 @@ def test_create_new_met_alt_tx_logged_in_user(ajax_env, monkeypatch):
         'caller': 'cli',
         'user_id': 42,
     }
-    assert len(close_counter) == 1
+    assert len(close_counter) == 2
 
 
 def test_create_new_met_alt_tx_anonymous_user_does_not_mutate_g_user(ajax_env, monkeypatch):
@@ -644,7 +652,7 @@ def test_create_new_met_alt_tx_anonymous_user_does_not_mutate_g_user(ajax_env, m
     assert api_key_calls == ['user_object']
     assert create_user_ids == [1]
     assert user_holder['after_user'] is None
-    assert len(close_counter) == 1
+    assert len(close_counter) == 2
 
 
 def test_anonymous_user_missing_default_user_returns_500(ajax_env, monkeypatch):
@@ -668,7 +676,7 @@ def test_anonymous_user_missing_default_user_returns_500(ajax_env, monkeypatch):
     resp = client.post('/spliceai2_create_alt_tx', data=dict(VALID_FORM))
     assert resp.status_code == 500
     assert 'default' in resp.get_json()['mobidetails_error'].lower()
-    assert len(close_counter) == 1
+    assert len(close_counter) == 2
 
 
 def test_vv_url_outside_rest_vv_browser_allowlist_returns_502(ajax_env, monkeypatch):
@@ -798,7 +806,8 @@ def test_create_var_vv_error_dict_exception_and_bool_rollback_and_close_db(ajax_
     assert resp.status_code == 422
     assert resp.get_json()['mobidetails_error'] == 'Impossible to insert variant_features'
     assert db_obj.rolled_back is True
-    assert len(close_counter) == 1
+    assert db_obj.rollback_count >= 2
+    assert len(close_counter) == 2
 
     # Case 2: create_var_vv raises unexpected exception
     close_counter = []
@@ -815,7 +824,8 @@ def test_create_var_vv_error_dict_exception_and_bool_rollback_and_close_db(ajax_
     resp = client.post('/spliceai2_create_alt_tx', data=dict(VALID_FORM))
     assert resp.status_code == 500
     assert db_obj.rolled_back is True
-    assert len(close_counter) == 1
+    assert db_obj.rollback_count >= 2
+    assert len(close_counter) == 2
 
     # Case 3: create_var_vv returns bool True (must NOT be accepted as int variant_id!)
     close_counter = []
@@ -828,7 +838,8 @@ def test_create_var_vv_error_dict_exception_and_bool_rollback_and_close_db(ajax_
     resp = client.post('/spliceai2_create_alt_tx', data=dict(VALID_FORM))
     assert resp.status_code == 500
     assert db_obj.rolled_back is True
-    assert len(close_counter) == 1
+    assert db_obj.rollback_count >= 2
+    assert len(close_counter) == 2
 
 
 def test_non_positive_variant_ids_rejected_and_rolled_back(ajax_env, monkeypatch):
@@ -851,7 +862,8 @@ def test_non_positive_variant_ids_rejected_and_rolled_back(ajax_env, monkeypatch
         assert resp.status_code == 500
         assert 'mobidetails_error' in resp.get_json()
         assert db_obj.rolled_back is True
-        assert len(close_counter) == 1
+        assert db_obj.rollback_count >= 2
+        assert len(close_counter) == 2
 
     # DB short-circuit with non-positive feature_id (0) must NOT return /api/variant/0/browser/
     close_counter = []
@@ -877,7 +889,7 @@ def test_non_positive_variant_ids_rejected_and_rolled_back(ajax_env, monkeypatch
     assert resp.get_json()['mobidetails_id'] == 9010
     assert resp.get_json()['already_exists'] is False
     assert len(vv_calls) == 1
-    assert len(close_counter) == 1
+    assert len(close_counter) == 2
 
 
 @pytest.mark.parametrize('status_code,msg', [
@@ -991,7 +1003,8 @@ def test_empty_whitespace_or_none_mobidetails_error_returns_500(ajax_env, monkey
     assert err_msg and err_msg != 'None'
     assert 'Unable to annotate' in err_msg
     assert db_obj.rolled_back is True
-    assert len(close_counter) == 1
+    assert db_obj.rollback_count >= 2
+    assert len(close_counter) == 2
 
 
 def test_db_query_operational_error_rolls_back_and_returns_json_500(ajax_env, monkeypatch):
@@ -1065,3 +1078,90 @@ def test_api_variant_route_matches_js_url_allowlist():
     assert py_var_re.match('/api/variant/-1/browser/') is None
     assert py_gene_re.match('javascript:alert(1)') is None
     assert py_gene_re.match('//evil.com/gene/MET') is None
+
+
+def test_db_released_before_vv_http_call_and_db_refseq_passed(ajax_env, monkeypatch):
+    ajax_mod, is_real = ajax_env
+    close_counter = []
+    close_count_at_http = []
+    create_calls = []
+    vv_payload = {
+        'flag': 'gene_variant',
+        'NM_001127500.3:c.2265T>A': {'submitted_variant': 'NC_000007.14:g.116759337T>A'},
+    }
+
+    class _TrackedRefseq(str):
+        pass
+
+    db_refseq = _TrackedRefseq('NM_001127500.3')
+    db_obj = FakeDB([
+        dict(SRC_VAR_ROW),
+        {'gene_symbol': 'MET', 'refseq': db_refseq},
+        None,
+        {'c_name': '2265T>A'},
+    ])
+
+    def _http_check_closed(*a, **kw):
+        close_count_at_http.append(len(close_counter))
+        return FakeHttpResponse(json.dumps(vv_payload).encode('utf-8'))
+
+    def _capture_create(vv_key, gene, refseq, new_var, orig_var, vv_data, caller, db, g_ctx):
+        create_calls.append(refseq)
+        return 9099
+
+    _patch_common(
+        monkeypatch, ajax_mod, db_obj, close_counter,
+        http_fn=_http_check_closed,
+        create_fn=_capture_create
+    )
+    client, _ = _make_client(ajax_mod, is_real, user={'id': 5, 'username': 'tester'})
+    resp = client.post('/spliceai2_create_alt_tx', data=dict(VALID_FORM))
+    assert resp.status_code == 200
+    assert close_count_at_http == [1], 'DB connection must be released before VV HTTP call'
+    assert len(close_counter) == 2
+    assert len(create_calls) == 1 and type(create_calls[0]) is _TrackedRefseq
+
+
+def test_get_vv_api_url_exception_returns_502(ajax_env, monkeypatch):
+    ajax_mod, is_real = ajax_env
+    close_counter = []
+    db_obj = FakeDB([dict(SRC_VAR_ROW), {'gene_symbol': 'MET', 'refseq': 'NM_001127500.3'}, None])
+    _patch_common(monkeypatch, ajax_mod, db_obj, close_counter)
+
+    def _boom(caller='browser'):
+        raise KeyError('VV_API_URL')
+
+    monkeypatch.setattr(ajax_mod.md_utilities, 'get_vv_api_url', _boom)
+    client, _ = _make_client(ajax_mod, is_real)
+    resp = client.post('/spliceai2_create_alt_tx', data=dict(VALID_FORM))
+    assert resp.status_code == 502
+    assert 'unavailable' in resp.get_json()['mobidetails_error'].lower()
+    assert len(close_counter) == 1
+
+
+def test_create_var_vv_str_error_and_non_snv_chrx_gname(ajax_env, monkeypatch):
+    ajax_mod, is_real = ajax_env
+    client, _ = _make_client(ajax_mod, is_real, user={'id': 5, 'username': 'tester'})
+    chrx_row = {
+        'gene_symbol': 'DMD',
+        'chr': 'X',
+        'g_name': '33211285_33211290delinsAA',
+        'ncbi_name': 'NC_000023.11',
+    }
+    vv_payload = {
+        'flag': 'gene_variant',
+        'NM_004006.3:c.100_105delinsTT': {'submitted_variant': 'NC_000023.11:g.33211285_33211290delinsAA'},
+    }
+    close_counter = []
+    db_obj = FakeDB([dict(chrx_row), {'gene_symbol': 'DMD', 'refseq': 'NM_004006.3'}, None])
+    _patch_common(
+        monkeypatch, ajax_mod, db_obj, close_counter,
+        http_fn=lambda *a, **kw: FakeHttpResponse(json.dumps(vv_payload).encode('utf-8')),
+        create_fn=lambda *a, **kw: '  Duplicate variant insertion  '
+    )
+    resp = client.post('/spliceai2_create_alt_tx', data={'variant_id': '202', 'refseq': 'NM_004006.3'})
+    assert resp.status_code == 422
+    assert resp.get_json()['mobidetails_error'] == 'Duplicate variant insertion'
+    assert db_obj.rollback_count >= 2
+    assert len(close_counter) == 2
+

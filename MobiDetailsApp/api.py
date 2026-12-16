@@ -1710,60 +1710,69 @@ def variant(variant_id=None, caller='browser', api_key=None):
                                 internal_data['admin']['otherIds']
                             )
                         if isinstance(record, list):
-                            external_data['splicingPredictions']['spliceai2Summary'] = record[md_utilities.external_tools['SpliceAI2']['summary_score_col']]
-                            internal_data['splicingPredictions']['spliceai2SummaryColor'] = md_utilities.get_splice_predictor_color(
-                                'spliceai2',
-                                float(external_data['splicingPredictions']['spliceai2Summary'])
-                            )
-                            if caller == 'browser':
-                                md_nm_set = set(
-                                    row['refseq'] for row in result_all_genes
-                                    if row['refseq'] and row['refseq'].startswith('NM_') and
-                                    row['variant_creation'] in ('ok', 'hg19_mapping_default')
+                            sai2_sum_col = int(md_utilities.external_tools['SpliceAI2']['summary_score_col'])
+                            sai2_sum_raw = record[sai2_sum_col] if len(record) > sai2_sum_col else '.'
+                            try:
+                                sai2_sum_val = float(sai2_sum_raw) if sai2_sum_raw != '.' else None
+                            except (TypeError, ValueError):
+                                sai2_sum_val = None
+                            if sai2_sum_val is not None:
+                                external_data['splicingPredictions']['spliceai2Summary'] = sai2_sum_raw
+                                internal_data['splicingPredictions']['spliceai2SummaryColor'] = md_utilities.get_splice_predictor_color(
+                                    'spliceai2',
+                                    sai2_sum_val
                                 )
-                                for other_row in (internal_data['admin']['otherIds'] or ()):
-                                    if other_row['gene_symbol'] == external_data['gene']['symbol'] and \
-                                            other_row['refseq'] and other_row['refseq'].startswith('NM_'):
-                                        md_nm_set.add(other_row['refseq'])
-                                md_canonical_set = set(
-                                    row['refseq'] for row in result_all_genes if row['canonical']
-                                )
-                                vv_tx_info, alt_tx_map = md_utilities.get_gene_exons_from_vv_json(
-                                    external_data['gene']['symbol'],
-                                    external_data['gene']['RefSeqTranscript'],
-                                    external_data['VCF']['hg38']['ncbiChr'],
-                                    md_nm_set
-                                )
-                                spliceai2_visual = md_utilities.parse_spliceai2_record(
-                                    record,
-                                    external_data['VCF']['hg38']['pos'],
-                                    external_data['VCF']['hg38']['ref'],
-                                    external_data['VCF']['hg38']['alt'],
-                                    external_data['gene']['strand'],
-                                    vv_tx_info,
-                                    external_data['gene']['RefSeqTranscript'],
-                                    external_data['nomenclatures']['cName']
-                                )
-                                if spliceai2_visual:
-                                    internal_data['splicingPredictions']['spliceai2Visual'] = spliceai2_visual
-                                    internal_data['splicingPredictions']['spliceai2Top1D'] = spliceai2_visual['top1DTag']
-                                if alt_tx_map:
-                                    alt_tx_hits = md_utilities.find_spliceai2_alt_transcripts(
+                                if caller == 'browser':
+                                    md_nm_set = set(
+                                        row['refseq'] for row in result_all_genes
+                                        if row['refseq'] and row['refseq'].startswith('NM_') and
+                                        row['variant_creation'] in ('ok', 'hg19_mapping_default')
+                                    )
+                                    for other_row in (internal_data['admin']['otherIds'] or ()):
+                                        if other_row['gene_symbol'] == external_data['gene']['symbol'] and \
+                                                other_row['refseq'] and other_row['refseq'].startswith('NM_'):
+                                            md_nm_set.add(other_row['refseq'])
+                                    md_canonical_set = set(
+                                        row['refseq'] for row in result_all_genes if row['canonical']
+                                    )
+                                    vv_tx_info, alt_tx_map = md_utilities.get_gene_exons_from_vv_json(
+                                        external_data['gene']['symbol'],
+                                        external_data['gene']['RefSeqTranscript'],
+                                        external_data['VCF']['hg38']['ncbiChr'],
+                                        md_nm_set
+                                    )
+                                    spliceai2_visual = md_utilities.parse_spliceai2_record(
                                         record,
                                         external_data['VCF']['hg38']['pos'],
                                         external_data['VCF']['hg38']['ref'],
                                         external_data['VCF']['hg38']['alt'],
                                         external_data['gene']['strand'],
                                         vv_tx_info,
-                                        alt_tx_map,
-                                        current_transcript=external_data['gene']['RefSeqTranscript'],
-                                        gene_symbol=external_data['gene']['symbol'],
-                                        transcript_road_signs=transcript_road_signs,
-                                        other_ids=internal_data['admin']['otherIds'],
-                                        md_canonical_refseqs=md_canonical_set
+                                        external_data['gene']['RefSeqTranscript'],
+                                        external_data['nomenclatures']['cName']
                                     )
-                                    if alt_tx_hits:
-                                        internal_data['splicingPredictions']['spliceai2AltTranscripts'] = alt_tx_hits
+                                    if spliceai2_visual:
+                                        internal_data['splicingPredictions']['spliceai2Visual'] = spliceai2_visual
+                                        internal_data['splicingPredictions']['spliceai2Top1D'] = spliceai2_visual['top1DTag']
+                                    if alt_tx_map:
+                                        alt_tx_hits = md_utilities.find_spliceai2_alt_transcripts(
+                                            record,
+                                            external_data['VCF']['hg38']['pos'],
+                                            external_data['VCF']['hg38']['ref'],
+                                            external_data['VCF']['hg38']['alt'],
+                                            external_data['gene']['strand'],
+                                            vv_tx_info,
+                                            alt_tx_map,
+                                            current_transcript=external_data['gene']['RefSeqTranscript'],
+                                            gene_symbol=external_data['gene']['symbol'],
+                                            transcript_road_signs=transcript_road_signs,
+                                            other_ids=internal_data['admin']['otherIds'],
+                                            md_canonical_refseqs=md_canonical_set
+                                        )
+                                        if alt_tx_hits:
+                                            internal_data['splicingPredictions']['spliceai2AltTranscripts'] = alt_tx_hits
+                            else:
+                                internal_data['noMatch']['spliceai2'] = 'Variant not scored by SpliceAI2'
                         elif record == 'No match in SpliceAI2' and variant_type == 'snv':
                             # check whether the SNV position is covered in the SpliceAI2 BED before assigning 0.0
                             spliceai2_bed = '{0}snv/spliceai2_covered.bed.gz'.format(
