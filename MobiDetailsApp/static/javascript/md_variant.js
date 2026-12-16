@@ -1695,16 +1695,16 @@ $(document).ready(function() {
               var lines = $(node).find('.sai2-cell-line');
               if (lines.length > 0) {
                 return $.map(lines, function(el) {
-                  return $.trim($(el).text()).replace(/\s+/g, ' ');
+                  return String($(el).text()).replace(/^\s+|\s+$/g, '').replace(/\s+/g, ' ');
                 }).join('\n');
               }
               var meta = $(node).find('.sai2-raw-meta');
               if (meta.length > 0 && typeof $(node).clone === 'function') {
                 var cloned = $(node).clone();
                 var meta_lines = $.map(cloned.find('.sai2-raw-meta').remove(), function(el) {
-                  return $.trim($(el).text()).replace(/\s+/g, ' ');
+                  return String($(el).text()).replace(/^\s+|\s+$/g, '').replace(/\s+/g, ' ');
                 });
-                var main_txt = $.trim(cloned.text()).replace(/\s+/g, ' ');
+                var main_txt = String(cloned.text()).replace(/^\s+|\s+$/g, '').replace(/\s+/g, ' ');
                 if (main_txt) {
                   meta_lines.unshift(main_txt);
                 }
@@ -1730,8 +1730,8 @@ $(document).ready(function() {
     var overall_threshold = -7
     var noncoding_threshold = -7
     var sai2_min = (typeof sai2_thresholds !== 'undefined' && sai2_thresholds && typeof sai2_thresholds.min === 'number') ? sai2_thresholds.min : 0.1;
-    var sai2_mid = (typeof sai2_thresholds !== 'undefined' && sai2_thresholds && typeof sai2_thresholds.mid === 'number') ? sai2_thresholds.mid : 0.25;
-    var sai2_max = (typeof sai2_thresholds !== 'undefined' && sai2_thresholds && typeof sai2_thresholds.max === 'number') ? sai2_thresholds.max : 0.5;
+    var sai2_mid = Math.max(sai2_min, (typeof sai2_thresholds !== 'undefined' && sai2_thresholds && typeof sai2_thresholds.mid === 'number') ? sai2_thresholds.mid : 0.25);
+    var sai2_max = Math.max(sai2_mid, (typeof sai2_thresholds !== 'undefined' && sai2_thresholds && typeof sai2_thresholds.max === 'number') ? sai2_thresholds.max : 0.5);
     for (var i = 0, ien = data.body.length; i < ien; i++) {
       var row_feat = (data.body[i] && data.body[i][0]) ? String(data.body[i][0]) : '';
       var is_sai2_row = (
@@ -1759,10 +1759,10 @@ $(document).ready(function() {
           );
           if (is_sai2_row) {
             if (is_sai2_score_col && !isNaN(totest) && totest <= 1.0 && re_sai2.test(split_str[0])) {
-              if (totest <= sai2_min) {color_style = '#00A020'}
-              else if (totest > sai2_max) {color_style = '#FF0000'}
-              else if (totest > sai2_mid) {color_style = '#FF6020'}
-              else if (totest > sai2_min) {color_style = '#FFA020'}
+              if (totest >= sai2_max) {color_style = '#FF0000'}
+              else if (totest >= sai2_mid) {color_style = '#FF6020'}
+              else if (totest >= sai2_min) {color_style = '#FFA020'}
+              else {color_style = '#00A020'}
             }
           }
           else if (!isNaN(totest) && re.test(split_str[0])) {
@@ -2054,16 +2054,23 @@ $(document).ready(function() {
         " ",
       );
     }
-    if ($('#spliceai2_summary_val').length || $.fn.DataTable.isDataTable('#spliceai2_outcomes_table') || $.fn.DataTable.isDataTable('#spliceai2_full_table')) {
+    if ($('#spliceai2_summary_val').length || $('#spliceai2_nomatch_val').length || $.fn.DataTable.isDataTable('#spliceai2_outcomes_table') || $.fn.DataTable.isDataTable('#spliceai2_full_table')) {
       doc['content'].push(
         " ",
-        {text: "SpliceAI2 predictions", style: "table_title"},
+        {text: "SpliceAI2 predictions", style: "table_title", tocItem: true},
         " "
       );
       if ($('#spliceai2_summary_val').length) {
-        var sai2_sum_txt = $.trim($('#spliceai2_summary_val').text()).replace(/\s+/g, ' ');
+        var sai2_sum_txt = String($('#spliceai2_summary_val').text()).replace(/^\s+|\s+$/g, '').replace(/\s+/g, ' ');
+        var sai2_top1d_txt = $('#spliceai2_top1d_val').length ? String($('#spliceai2_top1d_val').text()).replace(/^\s+|\s+$/g, '').replace(/\s+/g, ' ') : '';
         if (sai2_sum_txt) {
-          doc['content'].push({text: "SpliceAI2 summary score: " + sai2_sum_txt, style: "table_subtitle"});
+          doc['content'].push({text: "SpliceAI2 summary score: " + sai2_sum_txt + (sai2_top1d_txt ? " " + sai2_top1d_txt : ""), style: "table_subtitle"});
+        }
+      }
+      else if ($('#spliceai2_nomatch_val').length) {
+        var sai2_nm_txt = String($('#spliceai2_nomatch_val').text()).replace(/^\s+|\s+$/g, '').replace(/\s+/g, ' ');
+        if (sai2_nm_txt) {
+          doc['content'].push({text: "SpliceAI2: " + sai2_nm_txt, style: "table_subtitle"});
         }
       }
       if ($.fn.DataTable.isDataTable('#spliceai2_outcomes_table')) {
@@ -2496,6 +2503,11 @@ function get_sai2_exon_oids(exon) {
       push_raw(exon.skippedBy[i]);
     }
   }
+  if (exon.lostBy && exon.lostBy.length) {
+    for (i = 0; i < exon.lostBy.length; i++) {
+      push_raw(exon.lostBy[i]);
+    }
+  }
   if (exon.exts && exon.exts.length) {
     for (i = 0; i < exon.exts.length; i++) {
       push_raw(exon.exts[i].oid);
@@ -2557,7 +2569,13 @@ function handle_sai2_svg_click(target_el) {
     return;
   }
   var cur_idx = oids.indexOf(cur);
-  if (cur_idx !== -1 && oids.length > 1) {
+  if (oids.length === 0) {
+    set_sai2_filter_oid('all');
+  }
+  else if (cur_idx === -1) {
+    set_sai2_filter_oid(oids[0]);
+  }
+  else if (oids.length > 1) {
     set_sai2_filter_oid(oids[(cur_idx + 1) % oids.length]);
   }
   else {
@@ -3396,9 +3414,13 @@ function render_spliceai2_sashimi() {
   if (data.pos >= g_min && data.pos <= g_max) {
     var var_x = x_of(data.pos);
     svg_parts.push('<g clip-path="url(#sai2_plot_clip)"><line x1="' + var_x.toFixed(1) + '" y1="20" x2="' + var_x.toFixed(1) + '" y2="320" stroke="#c53030" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.65"/></g>');
-    var est_half_w = Math.min(120, Math.max(26, String(data.cName || '').length * 2.7));
+    var raw_cname = String(data.cName || '');
+    var is_trunc_cname = raw_cname.length > 36;
+    var disp_cname = is_trunc_cname ? (raw_cname.slice(0, 35) + '...') : raw_cname;
+    var est_half_w = Math.max(26, disp_cname.length * 3.0);
     var label_x = Math.max(x_left + est_half_w, Math.min(x_right - 165 - est_half_w, var_x));
-    svg_parts.push('<text x="' + label_x.toFixed(1) + '" y="14" text-anchor="middle" font-family="Arial,sans-serif" font-size="9.5" fill="#991b1b">' + sai2_esc_html(data.cName) + '</text>');
+    var cname_title = is_trunc_cname ? ('<title>' + sai2_esc_html(raw_cname) + '</title>') : '';
+    svg_parts.push('<text x="' + label_x.toFixed(1) + '" y="14" text-anchor="middle" font-family="Arial,sans-serif" font-size="9.5" fill="#991b1b">' + cname_title + sai2_esc_html(disp_cname) + '</text>');
   }
 
   var orient_txt = x_of.flipped
@@ -3641,12 +3663,21 @@ function render_spliceai2_sashimi() {
       var col = is_unm ? '#cbd5e1' : (is_complete_loss ? LOST_COL : (is_alt ? (jxn.col || base_col) : base_col));
 
       var delta_txt;
+      var est_d = (is_alt && !has_num_delta && typeof jxn.ref === 'number' && !isNaN(jxn.ref)) ? (score_val - jxn.ref) : null;
       if (is_unm) {
         delta_txt = ' - Not in Top-3 \u0394 (unscored in TSV)';
       }
       else if (is_alt && has_num_delta) {
         var ref_txt = (typeof jxn.ref === 'number' && !isNaN(jxn.ref)) ? jxn.ref.toFixed(2) : '0.00';
         delta_txt = ' (' + (is_complete_loss ? 'Lost, ' : '') + '\u0394 ' + (jxn.delta >= 0 ? '+' : '') + jxn.delta.toFixed(2) + ', from ' + ref_txt + ' to ' + score_val.toFixed(2) + ')';
+      }
+      else if (is_alt && is_complete_loss) {
+        delta_txt = est_d !== null
+          ? (' (Lost, from ' + jxn.ref.toFixed(2) + ' to ' + score_val.toFixed(2) + ')')
+          : (' (Lost, ALT ' + score_val.toFixed(2) + ')');
+      }
+      else if (is_alt) {
+        delta_txt = ' (ALT ' + score_val.toFixed(2) + ')';
       }
       else {
         delta_txt = ' (WT ' + score_val.toFixed(2) + ')';
@@ -3679,7 +3710,15 @@ function render_spliceai2_sashimi() {
       var pill_txt_col = col;
       var pill_border = '';
       if (is_complete_loss) {
-        plain_txt = has_num_delta ? ((jxn.delta >= 0 ? '+' : '') + jxn.delta.toFixed(2)) : score_val.toFixed(2);
+        if (has_num_delta) {
+          plain_txt = (jxn.delta >= 0 ? '+' : '') + jxn.delta.toFixed(2);
+        }
+        else if (est_d !== null) {
+          plain_txt = (est_d >= 0 ? '+' : '') + est_d.toFixed(2);
+        }
+        else {
+          plain_txt = 'ALT ' + score_val.toFixed(2);
+        }
         pill_html = sai2_esc_html(plain_txt);
         pill_bg = '#f8fafc';
         pill_txt_col = LOST_TXT_COL;
