@@ -878,19 +878,24 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
   function makeLineEl(txt) {
     return { _text: txt, _class: 'sai2-cell-line' };
   }
-  function makeCellNode(lineTexts, rawStripped) {
+  function makeCellNode(lineTexts, rawStripped, metaTexts) {
     return {
       _lines: lineTexts.map(makeLineEl),
-      _raw: rawStripped
+      _raw: rawStripped,
+      _metas: (metaTexts || []).map(makeLineEl)
     };
   }
 
   var tables = {
     '#spliceai2_outcomes_table': {
-      header: ['SpliceAI2 outcomes', '2D Junction \u0394', '1D Site \u0394', 'Predicted consequence'],
+      header: ['Predicted outcome', 'Predicted consequence', '2D Junction \u0394', '1D Site \u0394'],
       rows: [
         [
-          makeCellNode([], 'spliceAI2 Cryptic exon (Exon 10-Exon 11):'),
+          makeCellNode([], 'Cryptic exon (Exon 10-Exon 11): frameshift'),
+          makeCellNode(
+            ['+101 bp intronic inclusion', 'chrX:100-200'],
+            '+101 bp intronic inclusion chrX:100-200'
+          ),
           makeCellNode(
             ['+0.34 (from 0.21 to 0.54, PE->Ex11)', '+0.23 (from 0.22 to 0.45, Ex10->PE)'],
             '+0.34 (from 0.21 to 0.54, PE->Ex11) +0.23 (from 0.22 to 0.45, Ex10->PE)'
@@ -898,11 +903,14 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
           makeCellNode(
             ['+0.34 (DG, +3 bp)', '+0.20 (AG, +120 bp)'],
             '+0.34 (DG, +3 bp) +0.20 (AG, +120 bp)'
-          ),
-          makeCellNode([], 'chrX:100-200, +101 bp intronic inclusion')
+          )
         ],
         [
-          makeCellNode([], 'spliceAI2 Exon 14 skipping:'),
+          makeCellNode([], 'Exon 14 skipping: frameshift'),
+          makeCellNode(
+            ['-141 bp deletion of Exon 14', 'chr7:116771655->116774880'],
+            '-141 bp deletion of Exon 14 chr7:116771655->116774880'
+          ),
           makeCellNode(
             ['  +0.56  \t (from 0.08 to 0.64)  '],
             '+0.56 (from 0.08 to 0.64)'
@@ -910,11 +918,15 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
           makeCellNode(
             ['-0.90 (DL, 0 bp)', '-0.12 (AL, -142 bp)'],
             '-0.90 (DL, 0 bp) -0.12 (AL, -142 bp)'
-          ),
-          makeCellNode([], 'chr7:116771655->116774880, -141 bp deletion of Exon 14')
+          )
         ],
         [
-          makeCellNode([], 'spliceAI2 Canonical loss (Exon 3->Exon 4):'),
+          makeCellNode([], 'Canonical loss (Exon 3->Exon 4):'),
+          makeCellNode(
+            [],
+            '+3 bp shift at Exon 4',
+            ['chr1:100->500']
+          ),
           makeCellNode(
             ['-0.40 (from 0.80 to 0.40)'],
             '-0.40 (from 0.80 to 0.40)'
@@ -922,20 +934,30 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
           makeCellNode(
             ['-0.40 (AL, -11 bp)', '-0.35 (DL, -95 bp)'],
             '-0.40 (AL, -11 bp) -0.35 (DL, -95 bp)'
-          ),
-          makeCellNode([], 'chr1:100->500, from 0.80 to 0.40')
+          )
         ],
         [
-          makeCellNode([], 'spliceAI2 1D Donor gain:'),
+          makeCellNode([], '1D Donor gain:'),
+          makeCellNode(['from 0.03 to 0.21', 'chr4:151014762'], 'from 0.03 to 0.21 chr4:151014762'),
           makeCellNode([], '-'),
-          makeCellNode(['+0.18\n(DG, +5 bp)'], '+0.18 (DG, +5 bp)'),
-          makeCellNode([], 'chr4:151014762, from 0.03 to 0.21')
+          makeCellNode(['+0.18\n(DG, +5 bp)'], '+0.18 (DG, +5 bp)')
         ],
         [
-          makeCellNode([], 'spliceAI2 Minor outcome:'),
+          makeCellNode([], 'Minor outcome:'),
+          makeCellNode([], 'weak delta green color check'),
           makeCellNode(['+0.08 (from 0.01 to 0.09)'], '+0.08 (from 0.01 to 0.09)'),
-          makeCellNode([], '-'),
-          makeCellNode([], 'weak delta green color check')
+          makeCellNode([], '-')
+        ]
+      ]
+    },
+    '#spliceai2_full_table': {
+      header: ['Effect category', 'Rank 1 (strongest)', 'Rank 2', 'Rank 3'],
+      rows: [
+        [
+          makeCellNode([], 'spliceAI2 Acceptor Gain:'),
+          makeCellNode([], '+0.68 (from 0.02 to 0.70, 1 bp)'),
+          makeCellNode([], '-0.35 (from 0.80 to 0.45, -10 bp)'),
+          makeCellNode([], '+0.08 (from 0.01 to 0.09, +40 bp)')
         ]
       ]
     },
@@ -943,9 +965,9 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
       header: ['Predictor', 'Score', 'Description'],
       rows: [
         [
-          makeCellNode([], 'spliceAI2 Summary:'),
-          makeCellNode([], '  0.8 (DL, +0)'),
-          makeCellNode([], 'SpliceAI2 summary')
+          makeCellNode([], 'AbSplice Max Score:'),
+          makeCellNode([], '0.2500 (Brain)'),
+          makeCellNode([], 'AbSplice max tissue score')
         ],
         [
           makeCellNode([], 'spliceAI DG:'),
@@ -1009,17 +1031,45 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
         }
       };
     }
-    return {
-      find: function(sel) {
-        if (sel === '.sai2-cell-line' && arg && arg._lines) {
-          return arg._lines;
+    function makeNodeWrapper(nodeObj) {
+      return {
+        _node: nodeObj,
+        find: function(sel) {
+          if (sel === '.sai2-cell-line' && nodeObj && nodeObj._lines) {
+            return nodeObj._lines;
+          }
+          if (sel === '.sai2-raw-meta' && nodeObj && nodeObj._metas) {
+            var metaArr = nodeObj._metas.slice();
+            metaArr.remove = function() {
+              var removed = nodeObj._metas.slice();
+              nodeObj._strippedMeta = true;
+              return removed;
+            };
+            return metaArr;
+          }
+          var empty = [];
+          empty.remove = function() { return []; };
+          return empty;
+        },
+        clone: function() {
+          return makeNodeWrapper({
+            _lines: (nodeObj._lines || []).slice(),
+            _raw: nodeObj._raw,
+            _metas: (nodeObj._metas || []).slice()
+          });
+        },
+        text: function() {
+          if (!nodeObj) { return ''; }
+          if (nodeObj._text !== undefined) { return nodeObj._text; }
+          if (nodeObj._strippedMeta) {
+            return nodeObj._raw || '';
+          }
+          var metaTxt = (nodeObj._metas || []).map(function(m) { return m._text; }).join(' ');
+          return metaTxt ? (String(nodeObj._raw || '') + ' ' + metaTxt) : String(nodeObj._raw || '');
         }
-        return [];
-      },
-      text: function() {
-        return arg && arg._text !== undefined ? arg._text : '';
-      }
-    };
+      };
+    }
+    return makeNodeWrapper(arg);
   }
   mockJQuery.extend = function() {
     var args = Array.prototype.slice.call(arguments);
@@ -1047,47 +1097,61 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
   assert.deepStrictEqual(cfg.exportOptions, {}, 'convert_dt must not mutate caller config.exportOptions');
 
   var outTable = doc.content[3].table.body;
-  // Row 1: Rule 1 PE (2-line positive 2D & 2-line positive 1D)
+  // Row 1: Rule 1 PE (col 1 = consequence, col 2 = 2D, col 3 = 1D)
+  assert.strictEqual(outTable[1][1].text, '+101 bp intronic inclusion\nchrX:100-200');
+  assert.strictEqual(outTable[1][1].color, '#000000', 'Predicted consequence +101 bp must NOT be colored');
   assert.strictEqual(
-    outTable[1][1].text,
+    outTable[1][2].text,
     '+0.34 (from 0.21 to 0.54, PE->Ex11)\n+0.23 (from 0.22 to 0.45, Ex10->PE)',
     'Rule 1 2D cell stacks both junctions with newline'
   );
-  assert.strictEqual(outTable[1][1].color, '#FF6020', 'Rule 1 2D colored by max line-1 score (+0.34 -> orange)');
+  assert.strictEqual(outTable[1][2].color, '#FF6020', 'Rule 1 2D colored by max line-1 score (+0.34 -> orange)');
   assert.strictEqual(
-    outTable[1][2].text,
+    outTable[1][3].text,
     '+0.34 (DG, +3 bp)\n+0.20 (AG, +120 bp)',
     'Rule 1 1D cell stacks both sites with newline'
   );
-  assert.strictEqual(outTable[1][2].color, '#FF6020', 'Rule 1 1D colored by max line-1 score (+0.34 -> orange)');
+  assert.strictEqual(outTable[1][3].color, '#FF6020', 'Rule 1 1D colored by max line-1 score (+0.34 -> orange)');
 
-  // Row 2: Rule 2f Exon 14 skipping (1-line whitespace normalized + 2-line negative 1D)
-  assert.strictEqual(outTable[2][1].text, '+0.56 (from 0.08 to 0.64)', '1-line cell whitespace normalized');
-  assert.strictEqual(outTable[2][1].color, '#FF0000', '+0.56 -> red');
-  assert.strictEqual(outTable[2][2].text, '-0.90 (DL, 0 bp)\n-0.12 (AL, -142 bp)', '2-line negative 1D stacked');
-  assert.strictEqual(outTable[2][2].color, '#FF0000', '-0.90 -> red');
+  // Row 2: Rule 2f Exon 14 skipping (-141 bp consequence stays black; 2D col 2 + 1D col 3 colored)
+  assert.strictEqual(outTable[2][1].color, '#000000', 'Predicted consequence -141 bp must NOT fall through to AbSplice red');
+  assert.strictEqual(outTable[2][2].text, '+0.56 (from 0.08 to 0.64)', '1-line cell whitespace normalized');
+  assert.strictEqual(outTable[2][2].color, '#FF0000', '+0.56 -> red');
+  assert.strictEqual(outTable[2][3].text, '-0.90 (DL, 0 bp)\n-0.12 (AL, -142 bp)', '2-line negative 1D stacked');
+  assert.strictEqual(outTable[2][3].color, '#FF0000', '-0.90 -> red');
 
-  // Row 3: Rule 3 Canonical loss (2-line negative 1D orange)
-  assert.strictEqual(outTable[3][2].text, '-0.40 (AL, -11 bp)\n-0.35 (DL, -95 bp)');
-  assert.strictEqual(outTable[3][2].color, '#FF6020', '-0.40 -> orange');
+  // Row 3: .sai2-raw-meta clone fallback puts coord on line 2 and keeps +3 bp uncolored
+  assert.strictEqual(outTable[3][1].text, '+3 bp shift at Exon 4\nchr1:100->500');
+  assert.strictEqual(outTable[3][1].color, '#000000');
+  assert.strictEqual(outTable[3][3].text, '-0.40 (AL, -11 bp)\n-0.35 (DL, -95 bp)');
+  assert.strictEqual(outTable[3][3].color, '#FF6020', '-0.40 -> orange');
 
   // Row 4: Rule 4 1D-only (empty '-' 2D cell + 1-line amber 1D cell with embedded newline normalized)
-  assert.strictEqual(outTable[4][1].text, '-');
-  assert.strictEqual(outTable[4][1].color, '#000000', 'Empty dash cell stays black');
-  assert.strictEqual(outTable[4][2].text, '+0.18 (DG, +5 bp)');
-  assert.strictEqual(outTable[4][2].color, '#FFA020', '+0.18 -> amber');
+  assert.strictEqual(outTable[4][2].text, '-');
+  assert.strictEqual(outTable[4][2].color, '#000000', 'Empty dash cell stays black');
+  assert.strictEqual(outTable[4][3].text, '+0.18 (DG, +5 bp)');
+  assert.strictEqual(outTable[4][3].color, '#FFA020', '+0.18 -> amber');
 
   // Row 5: Weak <=0.10 green cell + empty '-' 1D cell
-  assert.strictEqual(outTable[5][1].color, '#00A020', '+0.08 -> green');
-  assert.strictEqual(outTable[5][2].text, '-');
-  assert.strictEqual(outTable[5][2].color, '#000000');
+  assert.strictEqual(outTable[5][2].color, '#00A020', '+0.08 -> green');
+  assert.strictEqual(outTable[5][3].text, '-');
+  assert.strictEqual(outTable[5][3].color, '#000000');
 
-  // Verify non-spliceai2_outcomes_table does not attach custom format.body and preserves coloring
+  // Full Top-3 table colors cIdx >= 1 while leaving effect category cIdx === 0 black
+  var docFull = { content: [] };
+  sandbox.convert_dt(cfg, 'spliceai2_full_table', 'SpliceAI2 full predictions', 'table_subtitle', docFull);
+  var fullBody = docFull.content[3].table.body;
+  assert.strictEqual(fullBody[1][0].color, '#000000');
+  assert.strictEqual(fullBody[1][1].color, '#FF0000', 'Full Top-3 +0.68 -> red');
+  assert.strictEqual(fullBody[1][2].color, '#FF6020', 'Full Top-3 -0.35 -> orange');
+  assert.strictEqual(fullBody[1][3].color, '#00A020', 'Full Top-3 +0.08 -> green');
+
+  // Verify non-spliceai2_outcomes_table does not attach custom format.body and preserves AbSplice/SpliceAI1 coloring
   var doc2 = { content: [] };
   sandbox.convert_dt(cfg, 'splicing_table', 'dbscSNV, SpliceAI and AbSplice', 'table_subtitle', doc2);
   assert.strictEqual(capturedExportOpts['#splicing_table'], cfg.exportOptions, 'Other tables keep original exportOptions');
   var splBody = doc2.content[3].table.body;
-  assert.strictEqual(splBody[1][1].color, '#FF0000', 'splicing_table spliceAI2 Summary with leading spaces -> red');
+  assert.strictEqual(splBody[1][1].color, '#FF0000', 'splicing_table AbSplice 0.25 -> red');
   assert.strictEqual(splBody[2][1].color, '#FF6020', 'splicing_table SpliceAI1 0.54 -> orange');
 
   // Verify deepExtend blocks prototype-pollution keys and does not mutate target arrays

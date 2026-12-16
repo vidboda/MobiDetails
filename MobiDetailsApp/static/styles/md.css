@@ -233,8 +233,39 @@ a :hover,.a_like :hover {
 #sai2_svg.sai2-dragging * {
     pointer-events: none !important;
 }
-#spliceai2_outcomes_table td:last-child {
+#spliceai2_outcomes_table td.sai2-consequence-cell {
     overflow-wrap: break-word;
+}
+.sai2-consequence-text {
+    font-size: 13.5px;
+    color: #1e293b;
+    font-weight: 500;
+}
+.sai2-raw-meta {
+    font-size: 11.5px;
+    color: #64748b;
+}
+.sai2-raw-sub {
+    font-size: 11.5px;
+    color: #64748b;
+    font-weight: 400;
+}
+.sai2-phase-badge {
+    margin-left: 5px;
+    font-weight: 600;
+    vertical-align: middle;
+}
+#spliceai2_summary_bar {
+    border-left-color: #2196F3;
+    background-color: #f8fafc;
+    padding: 8px 14px;
+    margin: 0 0 12px 0;
+}
+#spliceai2_raw_scores {
+    margin-top: 12px;
+}
+#spliceai2_raw_scores #spliceai2_full_table {
+    font-size: 12px;
 }
 .sai2-cell-line {
     line-height: 1.35;

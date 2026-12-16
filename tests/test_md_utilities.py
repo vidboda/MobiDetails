@@ -3926,6 +3926,88 @@ def test_spliceai2_bed_filtering_and_fallback(monkeypatch):
     assert 'Match failed in SpliceAI2Bed' in err_res2
 
 
+def test_spliceai2_outcome_additive_ui_fields():
+    vv_tx = {
+        'tx_start': 1000,
+        'tx_end': 5100,
+        'exons': [
+            {'num': 1, 'start': 1000, 'end': 1100},
+            {'num': 2, 'start': 2000, 'end': 2100},
+            {'num': 3, 'start': 5000, 'end': 5100},
+        ]
+    }
+    # 1. Guard 0 OOB
+    row_oob = _make_sai2_row('chr10', 800, 'A', 'G', '+', summary='0.40', overrides={
+        5: '0.40', 8: '0.0', 11: '0.40', 14: '0',
+    })
+    res_oob = md_utilities.parse_spliceai2_record(row_oob, 800, 'A', 'G', '+', vv_tx, 'NM_000002.1')
+    assert res_oob['outcomes'][0]['coord'] == 'chr10:800'
+    assert res_oob['outcomes'][0]['consequence'] == 'Variant lies outside transcribed span (chr10:1000-5100)'
+    assert res_oob['outcomes'][0]['shortPhase'] == ''
+    assert res_oob['outcomes'][0]['desc'] == 'Variant chr10:800 lies outside transcribed span (chr10:1000-5100)'
+
+    # 2. Rule 1 PE (+97 bp frameshift coding vs non-coding)
+    vv_pe = {
+        'tx_start': 1000,
+        'tx_end': 5100,
+        'exons': [
+            {'num': 1, 'start': 1000, 'end': 1100},
+            {'num': 2, 'start': 5000, 'end': 5100},
+        ]
+    }
+    pos_pe = 2597
+    row_pe = _make_sai2_row('chr10', pos_pe, 'C', 'T', '+', summary='0.64', overrides={
+        53: '0.58', 56: '0.01', 59: '0.59', 62: str(1101 - pos_pe), 65: str(2500 - pos_pe),
+        54: '0.61', 57: '0.01', 60: '0.62', 63: '1', 66: str(4999 - pos_pe),
+    })
+    res_pe = md_utilities.parse_spliceai2_record(row_pe, pos_pe, 'C', 'T', '+', vv_pe, 'NM_000002.1')
+    assert res_pe['outcomes'][0]['coord'] == 'chr10:2501-2597'
+    assert res_pe['outcomes'][0]['consequence'] == '+97 bp intronic inclusion'
+    assert res_pe['outcomes'][0]['shortPhase'] == 'frameshift'
+    assert res_pe['outcomes'][0]['desc'] == 'chr10:2501-2597, +97 bp intronic inclusion'
+
+    res_nc = md_utilities.parse_spliceai2_record(row_pe, pos_pe, 'C', 'T', '+', vv_pe, 'NR_000002.1', 'n.101C>T')
+    assert res_nc['outcomes'][0]['shortPhase'] == 'non-coding'
+
+    # 3. Rule 2 (+15 bp in-frame extension with check PTC preserved + pure intronic parenthetical split)
+    row_ext = _make_sai2_row('chr7', 1101, 'G', 'A', '+', summary='0.45', overrides={
+        53: '0.45', 56: '0.01', 59: '0.46', 62: '15', 65: str(4999 - 1101),
+    })
+    res_ext = md_utilities.parse_spliceai2_record(row_ext, 1101, 'G', 'A', '+', vv_pe, 'NM_000700.1', 'c.101+1G>A')
+    r2_ext = res_ext['outcomes'][0]
+    assert r2_ext['coord'] == 'chr7:1116->4999'
+    assert r2_ext['consequence'] == "+15 bp exon extension at Exon 1 5'ss"
+    assert r2_ext['shortPhase'] == 'in-frame'
+    assert 'check PTC' in r2_ext['phase']
+    assert r2_ext['desc'] == "chr7:1116->4999, +15 bp exon extension at Exon 1 5'ss"
+
+    row_intr = _make_sai2_row('chr7', 2000, 'A', 'G', '+', summary='0.35', overrides={
+        53: '0.35', 56: '0.00', 59: '0.35', 62: '-10', 65: '90',
+    })
+    res_intr = md_utilities.parse_spliceai2_record(row_intr, 2000, 'A', 'G', '+', vv_pe, 'NM_000700.1', 'c.101+900A>G')
+    assert res_intr['outcomes'][0]['coord'] == 'chr7:1990->2090'
+    assert res_intr['outcomes'][0]['consequence'] == 'intronic span 101 bp'
+    assert res_intr['outcomes'][0]['shortPhase'] == ''
+    assert res_intr['outcomes'][0]['desc'] == 'chr7:1990->2090 (intronic span 101 bp)'
+
+    # 4. Rule 3 lost junction & Rule 4 1D fallback
+    row_r3_r4 = _make_sai2_row('chr7', 1500, 'A', 'G', '+', summary='0.60', overrides={
+        5: '0.60', 8: '0.00', 11: '0.60', 14: '0',
+        68: '0.45', 71: '0.85', 74: '0.40', 77: str(1101 - 1500), 80: str(4999 - 1500),
+    })
+    res_r3_r4 = md_utilities.parse_spliceai2_record(row_r3_r4, 1500, 'A', 'G', '+', vv_pe, 'NM_000700.1')
+    r4_out = [o for o in res_r3_r4['outcomes'] if o['id'] == 'o1'][0]
+    r3_out = [o for o in res_r3_r4['outcomes'] if o['id'] == 'l1'][0]
+    assert r4_out['coord'] == 'chr7:1500'
+    assert r4_out['consequence'].startswith('from 0.00 to 0.60 ')
+    assert r4_out['shortPhase'] == ''
+    assert r4_out['desc'] == '{0}, {1}'.format(r4_out['coord'], r4_out['consequence'])
+    assert r3_out['coord'] == 'chr7:1101->4999'
+    assert r3_out['consequence'].startswith('from 0.85 to 0.40')
+    assert r3_out['shortPhase'] == ''
+    assert r3_out['desc'] == '{0}, {1}'.format(r3_out['coord'], r3_out['consequence'])
+
+
 ## Deprecated - function managed by missense_visual API, not used in MobiDetails anymore
 
 # @pytest.mark.parametrize(('file', 'chrom', 'start', 'end', 'gene_symbol', 'refseq', 'var_pos', 'searched_score', 'searched_field'), (

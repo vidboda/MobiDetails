@@ -1673,7 +1673,7 @@ $(document).ready(function() {
     ]
   });
   // deal with dbscSNV/spliceai table which can be empty
-  if (!$('#spliceai_ag_50_tr').length && !$('#spliceai2_summary_tr').length && !$('#no_spliceai2_tr').length && !$('#dbscsnvada').length && !$('#dbscsnvrf').length && !$('#absplice_max').length && !$('#no_absplice_max').length) {
+  if (!$('#spliceai_ag_50_tr').length && !$('#dbscsnvada').length && !$('#dbscsnvrf').length && !$('#absplice_max').length && !$('#no_absplice_max').length) {
     $('#splicing_table').hide();
     $('#splicing_table').DataTable().destroy();
   }
@@ -1697,6 +1697,18 @@ $(document).ready(function() {
                 return $.map(lines, function(el) {
                   return $.trim($(el).text()).replace(/\s+/g, ' ');
                 }).join('\n');
+              }
+              var meta = $(node).find('.sai2-raw-meta');
+              if (meta.length > 0 && typeof $(node).clone === 'function') {
+                var cloned = $(node).clone();
+                var meta_lines = $.map(cloned.find('.sai2-raw-meta').remove(), function(el) {
+                  return $.trim($(el).text()).replace(/\s+/g, ' ');
+                });
+                var main_txt = $.trim(cloned.text()).replace(/\s+/g, ' ');
+                if (main_txt) {
+                  meta_lines.unshift(main_txt);
+                }
+                return meta_lines.join('\n');
               }
             }
             return val;
@@ -1722,22 +1734,31 @@ $(document).ready(function() {
     var sai2_max = (typeof sai2_thresholds !== 'undefined' && sai2_thresholds && typeof sai2_thresholds.max === 'number') ? sai2_thresholds.max : 0.5;
     for (var i = 0, ien = data.body.length; i < ien; i++) {
       var row_feat = (data.body[i] && data.body[i][0]) ? String(data.body[i][0]) : '';
-      var is_sai2_row = row_feat.indexOf('spliceAI2') !== -1;
-      rows.push($.map(data.body[i], function(d) {
+      var is_sai2_row = (
+        table_id === 'spliceai2_outcomes_table' ||
+        table_id === 'spliceai2_full_table' ||
+        row_feat.indexOf('spliceAI2') !== -1
+      );
+      rows.push($.map(data.body[i], function(d, cIdx) {
         var color_style = '#000000';
         if (table_title === 'Missense predictions'){
           if (d === 'Damaging' || d === 'Probably Damaging' || d === 'Likely Pathogenic') {color_style = '#FF0000'}
           else if (d === 'Possibly Damaging') {color_style = '#FF6020'}
           else if (d === 'Tolerated' || d === 'Neutral' || d === 'Benign' || d === 'Likely Benign') {color_style = '#00A020'}
         }
-        else if (table_title === 'dbscSNV, SpliceAI and AbSplice' || table_title === 'SpliceAI2 predicted outcomes'){
+        else if (table_title === 'dbscSNV, SpliceAI and AbSplice' || table_title === 'SpliceAI2 predicted outcomes' || table_title === 'SpliceAI2 full predictions'){
           // we need to split str to get actual spliceAI values
           var split_str = String(d).replace(/^\s+/, '').split(/\s+/);
           var re_sai2 = /^[+-]?\d(\.\d+)?$/;
           var re = /^\d\.\d{2}$/;
           var totest = Math.abs(parseFloat(split_str[0]));
+          var is_sai2_score_col = (
+            (table_id === 'spliceai2_outcomes_table' && (cIdx === 2 || cIdx === 3)) ||
+            (table_id === 'spliceai2_full_table' && cIdx >= 1) ||
+            (table_id === 'splicing_table' && cIdx === 1)
+          );
           if (is_sai2_row) {
-            if (!isNaN(totest) && re_sai2.test(split_str[0])) {
+            if (is_sai2_score_col && !isNaN(totest) && totest <= 1.0 && re_sai2.test(split_str[0])) {
               if (totest <= sai2_min) {color_style = '#00A020'}
               else if (totest > sai2_max) {color_style = '#FF0000'}
               else if (totest > sai2_mid) {color_style = '#FF6020'}
@@ -2012,9 +2033,6 @@ $(document).ready(function() {
     if ($.fn.DataTable.isDataTable('#splicing_table')) {
       doc = convert_dt(config, "splicing_table", "dbscSNV, SpliceAI and AbSplice", "table_subtitle", doc);
     }
-    if ($.fn.DataTable.isDataTable('#spliceai2_outcomes_table')) {
-      doc = convert_dt(config, "spliceai2_outcomes_table", "SpliceAI2 predicted outcomes", "table_subtitle", doc);
-    }
     if ($('#absplice_bar').width() > 0) {
       // transform bar charts into pdf
       var absplice_bar_chart = document.querySelector('#absplice_bar').toDataURL();
@@ -2035,6 +2053,25 @@ $(document).ready(function() {
         {svg: igv.browser.toSVG(), width: 500, alignment: 'center'},
         " ",
       );
+    }
+    if ($('#spliceai2_summary_val').length || $.fn.DataTable.isDataTable('#spliceai2_outcomes_table') || $.fn.DataTable.isDataTable('#spliceai2_full_table')) {
+      doc['content'].push(
+        " ",
+        {text: "SpliceAI2 predictions", style: "table_title"},
+        " "
+      );
+      if ($('#spliceai2_summary_val').length) {
+        var sai2_sum_txt = $.trim($('#spliceai2_summary_val').text()).replace(/\s+/g, ' ');
+        if (sai2_sum_txt) {
+          doc['content'].push({text: "SpliceAI2 summary score: " + sai2_sum_txt, style: "table_subtitle"});
+        }
+      }
+      if ($.fn.DataTable.isDataTable('#spliceai2_outcomes_table')) {
+        doc = convert_dt(config, "spliceai2_outcomes_table", "SpliceAI2 predicted outcomes", "table_subtitle", doc);
+      }
+      if ($.fn.DataTable.isDataTable('#spliceai2_full_table')) {
+        doc = convert_dt(config, "spliceai2_full_table", "SpliceAI2 full predictions", "table_subtitle", doc);
+      }
     }
     if ($('#missense_table').length) {
       doc['content'].push(
@@ -2346,15 +2383,6 @@ function sai2_format_variant_alt(ref_str, alt_str, is_flipped) {
     label: c_lbl,
     color: '#c53030'
   };
-}
-
-function toggle_spliceai2_detailed() {
-  var panel = $('#spliceai2_detailed');
-  panel.toggle();
-  // recalculate DataTables Responsive column widths when revealed from display:none
-  if (panel.is(':visible') && $.fn.DataTable.isDataTable('#spliceai2_full_table')) {
-    $('#spliceai2_full_table').DataTable().columns.adjust().responsive.recalc();
-  }
 }
 
 function sai2_esc_html(raw_text) {

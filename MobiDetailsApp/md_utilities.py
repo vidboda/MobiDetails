@@ -3868,6 +3868,27 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
             return 'in-frame'
         return 'frameshift'
 
+    def _short_phase_from_tag(tag_val):
+        if not tag_val:
+            return ''
+        if 'non-coding' in tag_val:
+            return 'non-coding'
+        if 'frameshift' in tag_val:
+            return 'frameshift'
+        return 'in-frame'
+
+    def _split_sai2_desc(coord_str, desc_str):
+        prefix_comma = '{0}, '.format(coord_str)
+        if desc_str.startswith(prefix_comma):
+            return desc_str[len(prefix_comma):]
+        prefix_space = '{0} '.format(coord_str)
+        if desc_str.startswith(prefix_space):
+            rem = desc_str[len(prefix_space):]
+            if rem.startswith('(') and rem.endswith(')') and rem.count('(') == 1:
+                return rem[1:-1]
+            return rem
+        return desc_str
+
     def match_1d_site(typed_targets, expected_sign):
         # match exact (0 bp), typed (don/acc), same-polarity 1D sites >= sai2_sub_min per distinct target endpoint
         best_by_target = {}
@@ -3971,6 +3992,8 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
             site_lines = [{'delta': site_delta, 'color': site_color, 'sub': site_sub}]
         else:
             site_delta, site_color, site_sub, site_lines = '-', None, '', []
+        oob_coord = '{0}:{1}'.format(chrom, pos_int)
+        oob_conseq = 'Variant lies outside transcribed span ({0}:{1}-{2})'.format(chrom, tx_start, tx_end)
         outcomes.append({
             'id': 'oob',
             'feat': 'Outside {0} bounds:'.format(transcript_id or 'transcript'),
@@ -3981,7 +4004,10 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
             'sDelta': site_delta, 'sColor': site_color, 'sSub': site_sub, 'sLines': site_lines,
             'desc': 'Variant {0}:{1} lies outside transcribed span ({0}:{2}-{3})'.format(
                 chrom, pos_int, tx_start, tx_end
-            )
+            ),
+            'coord': oob_coord,
+            'consequence': oob_conseq,
+            'shortPhase': ''
         })
     else:
         abolished_anchors = _get_spliceai2_abolished_anchors(
@@ -4073,7 +4099,10 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                             'desc': '{0}:{1}-{2}, +{3} bp intronic inclusion'.format(
                                 chrom, pe_start, pe_end, mrna_bp
                             ),
-                            'phase': get_phase_tag(mrna_bp, True)
+                            'coord': '{0}:{1}-{2}'.format(chrom, pe_start, pe_end),
+                            'consequence': '+{0} bp intronic inclusion'.format(mrna_bp),
+                            'phase': get_phase_tag(mrna_bp, True),
+                            'shortPhase': get_short_phase(mrna_bp)
                         })
                         pseudo_exons.append({
                             'num': 'PE', 'start': pe_start, 'end': pe_end,
@@ -4508,6 +4537,7 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
             covered_1d_sites.add(('acc', jg['aPos'], 1))
             jg_color = get_splice_predictor_color('spliceai2', jg['delta'])
             jg_sub = '(from {0:.2f} to {1:.2f})'.format(jg['ref'], jg['alt'])
+            r2_coord = '{0}:{1}->{2}'.format(chrom, jg['dPos'], jg['aPos'])
             outcomes.append({
                 'id': outcome_id,
                 'feat': feat,
@@ -4518,7 +4548,10 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                 'jLines': [{'delta': jg['sTxt'], 'color': jg_color, 'sub': jg_sub}],
                 'sDelta': site_delta, 'sColor': site_color, 'sSub': site_sub, 'sLines': site_lines,
                 'desc': desc,
-                'phase': phase_tag
+                'coord': r2_coord,
+                'consequence': _split_sai2_desc(r2_coord, desc),
+                'phase': phase_tag,
+                'shortPhase': _short_phase_from_tag(phase_tag)
             })
             alt_jxns.append({
                 'd': jg['dPos'], 'a': jg['aPos'], 'score': jg['alt'],
@@ -4696,6 +4729,8 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                 covered_1d_sites.add(('acc', jl['aPos'], -1))
                 jl_color = get_splice_predictor_color('spliceai2', jl['delta'])
                 jl_sub = '(from {0:.2f} to {1:.2f})'.format(jl['ref'], jl['alt'])
+                r3_coord = '{0}:{1}->{2}'.format(chrom, jl['dPos'], jl['aPos'])
+                r3_conseq = 'from {0:.2f} to {1:.2f}{2}'.format(jl['ref'], jl['alt'], extra_note)
                 outcomes.append({
                     'id': loss_id,
                     'feat': feat,
@@ -4705,9 +4740,10 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                     'jSub': jl_sub,
                     'jLines': [{'delta': jl['sTxt'], 'color': jl_color, 'sub': jl_sub}],
                     'sDelta': site_delta, 'sColor': site_color, 'sSub': site_sub, 'sLines': site_lines,
-                    'desc': '{0}:{1}->{2}, from {3:.2f} to {4:.2f}{5}'.format(
-                        chrom, jl['dPos'], jl['aPos'], jl['ref'], jl['alt'], extra_note
-                    )
+                    'desc': '{0}, {1}'.format(r3_coord, r3_conseq),
+                    'coord': r3_coord,
+                    'consequence': r3_conseq,
+                    'shortPhase': ''
                 })
             jl['oid'] = loss_id
             jl['shortDesc'] = feat.rstrip(':')
@@ -4809,6 +4845,10 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                 r4_reason = '(no coupled Top-3 2D junction delta >= {0})'.format(sai2_min_str)
             r4_s_color = get_splice_predictor_color('spliceai2', top_1d['delta'])
             r4_s_sub = '({0}, {1})'.format(top_1d['short'], _sai2_bp_offset(top_1d['dist']))
+            r4_coord = '{0}:{1}'.format(chrom, top_1d['gPos'])
+            r4_conseq = 'from {0:.2f} to {1:.2f}{2} {3}'.format(
+                top_1d['ref'], top_1d['alt'], r4_ex_note, r4_reason
+            )
             r4_outcome = {
                 'id': r4_oid,
                 'feat': label_map.get(top_1d['short'], '1D {0}:'.format(top_1d['short'])),
@@ -4817,9 +4857,10 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                 'sColor': r4_s_color,
                 'sSub': r4_s_sub,
                 'sLines': [{'delta': top_1d['sTxt'], 'color': r4_s_color, 'sub': r4_s_sub}],
-                'desc': '{0}:{1}, from {2:.2f} to {3:.2f}{4} {5}'.format(
-                    chrom, top_1d['gPos'], top_1d['ref'], top_1d['alt'], r4_ex_note, r4_reason
-                )
+                'desc': '{0}, {1}'.format(r4_coord, r4_conseq),
+                'coord': r4_coord,
+                'consequence': r4_conseq,
+                'shortPhase': ''
             }
             max_2d_delta = 0.0
             for out_item in outcomes:
