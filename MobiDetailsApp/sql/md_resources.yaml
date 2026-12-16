@@ -1078,6 +1078,7 @@ caddPhredThresholds:
   'spliceai_min': 0.2
   'spliceai_mid': 0.5
   'spliceai_max': 0.8
+  'spliceai2_sub_min': 0.05
   'spliceai2_min': 0.1
   'spliceai2_mid': 0.25
   'spliceai2_max': 0.5

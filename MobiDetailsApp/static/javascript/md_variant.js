@@ -1717,6 +1717,9 @@ $(document).ready(function() {
     }
     var overall_threshold = -7
     var noncoding_threshold = -7
+    var sai2_min = (typeof sai2_thresholds !== 'undefined' && sai2_thresholds && typeof sai2_thresholds.min === 'number') ? sai2_thresholds.min : 0.1;
+    var sai2_mid = (typeof sai2_thresholds !== 'undefined' && sai2_thresholds && typeof sai2_thresholds.mid === 'number') ? sai2_thresholds.mid : 0.25;
+    var sai2_max = (typeof sai2_thresholds !== 'undefined' && sai2_thresholds && typeof sai2_thresholds.max === 'number') ? sai2_thresholds.max : 0.5;
     for (var i = 0, ien = data.body.length; i < ien; i++) {
       var row_feat = (data.body[i] && data.body[i][0]) ? String(data.body[i][0]) : '';
       var is_sai2_row = row_feat.indexOf('spliceAI2') !== -1;
@@ -1735,10 +1738,10 @@ $(document).ready(function() {
           var totest = Math.abs(parseFloat(split_str[0]));
           if (is_sai2_row) {
             if (!isNaN(totest) && re_sai2.test(split_str[0])) {
-              if (totest <= 0.1) {color_style = '#00A020'}
-              else if (totest > 0.5) {color_style = '#FF0000'}
-              else if (totest > 0.25) {color_style = '#FF6020'}
-              else if (totest > 0.1) {color_style = '#FFA020'}
+              if (totest <= sai2_min) {color_style = '#00A020'}
+              else if (totest > sai2_max) {color_style = '#FF0000'}
+              else if (totest > sai2_mid) {color_style = '#FF6020'}
+              else if (totest > sai2_min) {color_style = '#FFA020'}
             }
           }
           else if (!isNaN(totest) && re.test(split_str[0])) {

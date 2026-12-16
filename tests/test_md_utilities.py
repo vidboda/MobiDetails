@@ -725,7 +725,14 @@ def test_getdbNSFP_results():
     ('absplice', 0.0000, '#00A020'),
     ('absplice', 0.0123, '#FFA020'),
     ('absplice', 0.0678, '#FF6020'),
-    ('absplice', 0.2678, '#FF0000')
+    ('absplice', 0.2678, '#FF0000'),
+    ('spliceai2', 0.0000, '#00A020'),
+    ('spliceai2', 0.1000, '#00A020'),
+    ('spliceai2', 0.1100, '#FFA020'),
+    ('spliceai2', 0.2500, '#FFA020'),
+    ('spliceai2', 0.2600, '#FF6020'),
+    ('spliceai2', 0.5000, '#FF6020'),
+    ('spliceai2', 0.5100, '#FF0000')
 ))
 def test_get_splice_predictor_color(predictor, value, result_color):
     color = md_utilities.get_splice_predictor_color(predictor, value)
@@ -3776,6 +3783,147 @@ def test_spliceai2_met_exon13_exon14_and_exon10_cases():
     assert res_alt_490_db[0]['inDb'] is True
     assert res_alt_490_db[0]['featureId'] == 9002
     assert res_alt_490_db[0]['cName'] == '2418G>A'
+
+
+def test_spliceai2_thresholds_yaml_dynamic(monkeypatch):
+    # Ensure md_resources.yaml defines all four SpliceAI2 thresholds
+    assert md_utilities.predictor_thresholds['spliceai2_sub_min'] == 0.05
+    assert md_utilities.predictor_thresholds['spliceai2_min'] == 0.1
+    assert md_utilities.predictor_thresholds['spliceai2_mid'] == 0.25
+    assert md_utilities.predictor_thresholds['spliceai2_max'] == 0.5
+
+    vv_tx = {
+        'tx_start': 1000,
+        'tx_end': 5100,
+        'exons': [
+            {'num': 1, 'start': 1000, 'end': 1100},
+            {'num': 2, 'start': 2000, 'end': 2100},
+            {'num': 3, 'start': 5000, 'end': 5100},
+        ]
+    }
+    pos = 1500
+    # Paired PE gains (0.20 + 0.08), Ex1->Ex2 canonical loss (0.22), k=1 non-canon loss (0.26), and 1D AG (0.24)
+    row = _make_sai2_row('chr7', pos, 'A', 'G', '+', summary='0.26', overrides={
+        29: '0.24', 32: '0.02', 35: '0.26', 38: '-85',                                          # AG +0.24 intronic (not at PE edge)
+        41: '0.22', 44: '0.90', 47: '0.68', 50: str(1999 - pos),                                # AL -0.22 at Ex2 c3
+        53: '0.20', 56: '0.06', 59: '0.26', 62: str(1101 - pos), 65: str(1450 - pos),           # JG1 Ex1->PE (+0.20, ref 0.06)
+        54: '0.08', 57: '0.02', 60: '0.10', 63: str(1520 - pos), 66: str(1999 - pos),           # JG2 PE->Ex2 (+0.08)
+        68: '0.22', 71: '0.92', 74: '0.70', 77: str(1101 - pos), 80: str(1999 - pos),           # JL k=0 canonical Ex1->Ex2 (-0.22)
+        69: '0.26', 72: '0.30', 75: '0.04', 78: str(1101 - pos), 81: str(4999 - pos),           # JL k=1 non-canon Ex1->Ex3 (-0.26)
+    })
+
+    # Baseline YAML defaults (sub_min=0.05, min=0.10, mid=0.25): Rule 1 PE, Canonical loss, Non-canonical k=1 loss, Rule 4 AG appear
+    base_res = md_utilities.parse_spliceai2_record(row, pos, 'A', 'G', '+', vv_tx, 'NM_000001.1', 'c.101+400A>G')
+    assert base_res is not None
+    base_feats = [o['feat'] for o in base_res['outcomes']]
+    assert 'Cryptic exon (Exon 1-Exon 2):' in base_feats
+    assert 'Canonical loss (Exon 1->Exon 2):' in base_feats
+    assert 'Non-canonical junction loss (Exon 1->Exon 3):' in base_feats
+    assert any(jx.get('score') == 0.06 for jx in base_res['plotData']['refJxns'])
+
+    # Mutate predictor_thresholds dynamically via monkeypatch -> parse_spliceai2_record & anchors react immediately
+    monkeypatch.setitem(md_utilities.predictor_thresholds, 'spliceai2_min', 0.30)
+    monkeypatch.setitem(md_utilities.predictor_thresholds, 'spliceai2_mid', 0.35)
+    raised_res = md_utilities.parse_spliceai2_record(row, pos, 'A', 'G', '+', vv_tx, 'NM_000001.1', 'c.101+400A>G')
+    assert raised_res is not None
+    assert raised_res['outcomes'] == []
+    assert md_utilities._get_spliceai2_abolished_anchors(
+        vv_tx['exons'] if False else [
+            {'start': 1000, 'end': 1100, 'c5': 1101, 'c3': None},
+            {'start': 2000, 'end': 2100, 'c5': 2101, 'c3': 1999},
+        ],
+        [{'type': 'acc', 'gPos': 1999, 'sign': -1, 'delta': 0.22}],
+        [{'dPos': 1101, 'aPos': 1999, 'delta': 0.22}],
+        pos,
+        pos,
+    ) == set()
+
+    # Check diagnostic message dynamically formats >= 0.30 when Rule 4 fires at 0.34
+    row_r4 = _make_sai2_row('chr7', pos, 'A', 'G', '+', summary='0.34', overrides={
+        29: '0.34', 32: '0.02', 35: '0.36', 38: '-85',
+        53: '0.20', 56: '0.02', 59: '0.22', 62: str(1101 - pos), 65: str(1450 - pos),
+    })
+    r4_res = md_utilities.parse_spliceai2_record(row_r4, pos, 'A', 'G', '+', vv_tx, 'NM_000001.1', 'c.101+400A>G')
+    assert len(r4_res['outcomes']) == 1
+    assert '>= 0.30' in r4_res['outcomes'][0]['desc']
+
+    # Defensive fallback via .get() if spliceai2_sub_min absent, AND _SAI2_WT_ARC_MIN stays independent
+    monkeypatch.delitem(md_utilities.predictor_thresholds, 'spliceai2_sub_min')
+    monkeypatch.setitem(md_utilities.predictor_thresholds, 'spliceai2_min', 0.1)
+    monkeypatch.setitem(md_utilities.predictor_thresholds, 'spliceai2_mid', 0.25)
+    fallback_res = md_utilities.parse_spliceai2_record(row, pos, 'A', 'G', '+', vv_tx, 'NM_000001.1', 'c.101+400A>G')
+    assert 'Cryptic exon (Exon 1-Exon 2):' in [o['feat'] for o in fallback_res['outcomes']]
+
+    # Raising spliceai2_sub_min to 0.15 drops Rule 1 PE (0.08 < 0.15) while WT arc (ref=0.06 >= _SAI2_WT_ARC_MIN=0.05) stays emitted
+    row_wt_arc = _make_sai2_row('chr7', pos, 'A', 'G', '+', summary='0.20', overrides={
+        53: '0.20', 56: '0.06', 59: '0.26', 62: str(1101 - pos), 65: str(1999 - pos),
+    })
+    monkeypatch.setitem(md_utilities.predictor_thresholds, 'spliceai2_sub_min', 0.15)
+    pe_suppressed = md_utilities.parse_spliceai2_record(row, pos, 'A', 'G', '+', vv_tx, 'NM_000001.1', 'c.101+400A>G')
+    assert 'Cryptic exon (Exon 1-Exon 2):' not in [o['feat'] for o in pe_suppressed['outcomes']]
+    wt_arc_check = md_utilities.parse_spliceai2_record(row_wt_arc, pos, 'A', 'G', '+', vv_tx, 'NM_000001.1', 'c.101+400A>G')
+    assert any(jx.get('score') == 0.06 for jx in wt_arc_check['plotData']['refJxns'])
+
+
+def test_spliceai2_bed_filtering_and_fallback(monkeypatch):
+    class _FakeTb(object):
+        def __init__(self, rows=None, err=None):
+            self._rows = list(rows or [])
+            self._err = err
+            self.queries = []
+
+        def querys(self, query):
+            self.queries.append(query)
+            if self._err is not None:
+                raise self._err
+            return iter(self._rows)
+
+    var_dict = {'chr': '7', 'pos': 116759337, 'ref': 'T', 'alt': 'A'}
+
+    # 1. BED6: matching strand returns > 0 (0.0 covered SNV), opposite strand returns 0 (unscored)
+    bed6_rows = [
+        ['chr7', '116759336', '116759337', 'ENSG00000105976', '0', '+'],
+    ]
+    monkeypatch.setattr(md_utilities.tabix, 'open', lambda path: _FakeTb(bed6_rows))
+    assert md_utilities.get_value_from_tabix_file(
+        'SpliceAI2Bed', '/fake/snv/spliceai2_covered.bed.gz', dict(var_dict), {'strand': '+'}
+    ) == 1
+    assert md_utilities.get_value_from_tabix_file(
+        'SpliceAI2Bed', '/fake/snv/spliceai2_covered.bed.gz', dict(var_dict), {'strand': '-'}
+    ) == 0
+
+    # 2. BED3 backward compatibility: 3-column intervals count regardless of transcript strand
+    bed3_rows = [
+        ['chr7', '116759336', '116759337'],
+        ['chr7', '116759330', '116759340'],
+    ]
+    monkeypatch.setattr(md_utilities.tabix, 'open', lambda path: _FakeTb(bed3_rows))
+    assert md_utilities.get_value_from_tabix_file(
+        'SpliceAI2Bed', '/fake/snv/spliceai2_covered.bed.gz', dict(var_dict), {'strand': '-'}
+    ) == 2
+
+    # 3. Empty BED query returns 0 (uncovered/intergenic)
+    monkeypatch.setattr(md_utilities.tabix, 'open', lambda path: _FakeTb([]))
+    assert md_utilities.get_value_from_tabix_file(
+        'SpliceAI2Bed', '/fake/snv/spliceai2_covered.bed.gz', dict(var_dict), {'strand': '+'}
+    ) == 0
+
+    # 4. TabixError and unexpected exceptions return error strings cleanly instead of raising or faking >0
+    monkeypatch.setattr(md_utilities.tabix, 'open', lambda path: _FakeTb(err=md_utilities.tabix.TabixError('bad index')))
+    monkeypatch.setattr(md_utilities, 'send_error_email', lambda *a, **kw: None)
+    monkeypatch.setattr(md_utilities, 'prepare_email_html', lambda *a, **kw: '')
+    err_res = md_utilities.get_value_from_tabix_file(
+        'SpliceAI2Bed', '/fake/snv/spliceai2_covered.bed.gz', dict(var_dict), {'strand': '+'}
+    )
+    assert isinstance(err_res, str)
+    assert 'An error occured while querying SpliceAI2Bed' in err_res
+
+    monkeypatch.setattr(md_utilities.tabix, 'open', lambda path: _FakeTb(err=RuntimeError('io fail')))
+    err_res2 = md_utilities.get_value_from_tabix_file(
+        'SpliceAI2Bed', '/fake/snv/spliceai2_covered.bed.gz', dict(var_dict), {'strand': '+'}
+    )
+    assert isinstance(err_res2, str)
+    assert 'Match failed in SpliceAI2Bed' in err_res2
 
 
 ## Deprecated - function managed by missense_visual API, not used in MobiDetails anymore

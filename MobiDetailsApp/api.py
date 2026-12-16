@@ -1678,6 +1678,8 @@ def variant(variant_id=None, caller='browser', api_key=None):
                                                 external_data['overallPredictions']['mpaImpact'] = 'Low splice'
                         # SpliceAI2
                         # results are stored per chromosome in bgzipped tabix files (snv or indel)
+                        # query the TSV first, then lazily check snv/spliceai2_covered.bed.gz below on SNV misses only
+                        # (avoids redundant tabix seeks on hits, catches _sai2_antisense, and avoids false 0.0 on uncomputed indels)
                         variant_type = 'indel'
                         if variant_features['dna_type'] == 'substitution':
                             variant_type = 'snv'
@@ -1783,6 +1785,8 @@ def variant(variant_id=None, caller='browser', api_key=None):
                                     'spliceai2',
                                     0.0
                                 )
+                            elif isinstance(is_spliceai2_computed, str):
+                                internal_data['noMatch']['spliceai2'] = is_spliceai2_computed
                             else:
                                 internal_data['noMatch']['spliceai2'] = 'Variant not scored by SpliceAI2'
                         elif record == 'No match in SpliceAI2':
