@@ -962,8 +962,18 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
       var src = arguments[i];
       if (!src || typeof src !== 'object') { continue; }
       Object.keys(src).forEach(function(k) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') {
+          return;
+        }
+        if (!Object.prototype.hasOwnProperty.call(src, k)) {
+          return;
+        }
         if (src[k] && typeof src[k] === 'object' && !Array.isArray(src[k])) {
-          target[k] = deepExtend(target[k] && typeof target[k] === 'object' ? target[k] : {}, src[k]);
+          var existing = Object.prototype.hasOwnProperty.call(target, k) ? target[k] : null;
+          target[k] = deepExtend(
+            existing && typeof existing === 'object' && !Array.isArray(existing) ? existing : {},
+            src[k]
+          );
         }
         else {
           target[k] = src[k];
@@ -1079,6 +1089,14 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
   var splBody = doc2.content[3].table.body;
   assert.strictEqual(splBody[1][1].color, '#FF0000', 'splicing_table spliceAI2 Summary with leading spaces -> red');
   assert.strictEqual(splBody[2][1].color, '#FF6020', 'splicing_table SpliceAI1 0.54 -> orange');
+
+  // Verify deepExtend blocks prototype-pollution keys and does not mutate target arrays
+  var maliciousProtoPayload = JSON.parse('{"__proto__":{"pollutedSai2":true},"constructor":{"prototype":{"pollutedSai2":true}},"safe":1}');
+  var extendOut = deepExtend({ items: ['keep'] }, maliciousProtoPayload, { items: { nested: 2 } });
+  assert.strictEqual(({}).pollutedSai2, undefined, 'deepExtend must block __proto__/constructor prototype pollution');
+  assert.strictEqual(extendOut.safe, 1);
+  assert.strictEqual(Array.isArray(extendOut.items), false, 'existing array replaced cleanly rather than mutated in place');
+  assert.strictEqual(extendOut.items.nested, 2);
 });
 
 // 15. annotate_spliceai2_alt_tx: ES5 strictness, valid 1-click navigation, security allowlists, XSS escaping, double-click guard & fallbacks
@@ -1099,6 +1117,7 @@ runTest('annotate_spliceai2_alt_tx handles 1-click navigation, allowlists, XSS e
       tagName: tag,
       nodeType: tag === '#text' ? 3 : 1,
       className: '',
+      value: '',
       attrs: {},
       style: {},
       children: [],
@@ -1165,28 +1184,10 @@ runTest('annotate_spliceai2_alt_tx handles 1-click navigation, allowlists, XSS e
     li.appendChild(statusSpan);
 
     var domById = {};
-    if (opts.ghgvs !== null) {
-      var ghgvsEl = makeNode('span');
-      ghgvsEl.textContent = opts.ghgvs !== undefined ? opts.ghgvs : 'NC_000007.14:g.116759337T>A';
-      domById.hgvs_strict_genomic_hg38 = ghgvsEl;
-    }
-    if (opts.geneSymbol !== null) {
-      var geneEl = makeNode('span');
-      if (opts.nestedGeneEm) {
-        var wsBefore = makeNode('#text');
-        wsBefore.textContent = '  \n ';
-        var emEl = makeNode('em');
-        emEl.textContent = opts.geneSymbol !== undefined ? opts.geneSymbol : 'MET';
-        var wsAfter = makeNode('#text');
-        wsAfter.textContent = ' \t ';
-        geneEl.appendChild(wsBefore);
-        geneEl.appendChild(emEl);
-        geneEl.appendChild(wsAfter);
-      }
-      else {
-        geneEl.textContent = opts.geneSymbol !== undefined ? opts.geneSymbol : 'MET';
-      }
-      domById.gene_symbol = geneEl;
+    if (opts.variantId !== null) {
+      var varIdEl = makeNode('input');
+      varIdEl.value = opts.variantId !== undefined ? String(opts.variantId) : '101';
+      domById.variant_id = varIdEl;
     }
 
     var ajaxCalls = [];
@@ -1195,7 +1196,7 @@ runTest('annotate_spliceai2_alt_tx handles 1-click navigation, allowlists, XSS e
     var pendingHandlers = [];
 
     function mockJq(sel) {
-      return { length: 0, text: function() { return ''; } };
+      return { length: 0, text: function() { return ''; }, val: function() { return ''; } };
     }
     mockJq.ajax = function(reqOpts) {
       ajaxCalls.push(reqOpts);
@@ -1240,8 +1241,8 @@ runTest('annotate_spliceai2_alt_tx handles 1-click navigation, allowlists, XSS e
     };
   }
 
-  // Case A: Valid navigation + inline spinner + double-click guard + nested <em>MET</em> whitespace trimming
-  var envA = createAltTxEnv({ nestedGeneEm: true, ghgvs: '  NC_000007.14:g.116759337T>A \n ' });
+  // Case A: Valid navigation + inline spinner + double-click guard + variant_id whitespace trimming
+  var envA = createAltTxEnv({ variantId: '  101 \n ' });
   envA.invoke();
   assert.strictEqual(envA.btn.disabled, true, 'Button disabled immediately on click');
   assert.strictEqual(envA.ajaxCalls.length, 1, 'One AJAX POST fired');
@@ -1249,8 +1250,7 @@ runTest('annotate_spliceai2_alt_tx handles 1-click navigation, allowlists, XSS e
   assert.strictEqual(envA.ajaxCalls[0].url, '/spliceai2_create_alt_tx');
   assert.strictEqual(envA.ajaxCalls[0].headers['X-CSRFToken'], 'csrf_tok_123');
   assert.deepStrictEqual(JSON.parse(JSON.stringify(envA.ajaxCalls[0].data)), {
-    variant_ghgvs: 'NC_000007.14:g.116759337T>A',
-    gene_symbol: 'MET',
+    variant_id: '101',
     refseq: 'NM_001127500.3'
   });
   assert.strictEqual(envA.statusSpan.children[0].tagName, 'i', 'Inline spinner icon added');
@@ -1325,13 +1325,15 @@ runTest('annotate_spliceai2_alt_tx handles 1-click navigation, allowlists, XSS e
   assert.strictEqual(envD2.btn.disabled, false);
   assert.ok(envD2.statusSpan.children[0].textContent.indexOf('Annotation failed on NM_001127500.3') !== -1);
 
-  // Case E: Missing DOM element fallback & unsafe data-url endpoint rejection
-  var envE1 = createAltTxEnv({ ghgvs: null });
-  envE1.invoke();
-  assert.strictEqual(envE1.ajaxCalls.length, 0, 'No AJAX sent when #hgvs_strict_genomic_hg38 missing');
-  assert.strictEqual(envE1.btn.disabled, false);
-  assert.ok(envE1.statusSpan.children[0].textContent.indexOf('missing variant parameters') !== -1);
-  assert.strictEqual(envE1.statusSpan.children[2].getAttribute('href'), '/gene/MET');
+  // Case E: Missing or invalid #variant_id fallback & unsafe data-url endpoint rejection
+  ['__MISSING__', '0', '101;DROP'].forEach(function(badVid) {
+    var envE1 = createAltTxEnv({ variantId: badVid === '__MISSING__' ? null : badVid });
+    envE1.invoke();
+    assert.strictEqual(envE1.ajaxCalls.length, 0, 'No AJAX sent when #variant_id is ' + badVid);
+    assert.strictEqual(envE1.btn.disabled, false);
+    assert.ok(envE1.statusSpan.children[0].textContent.indexOf('missing variant parameters') !== -1);
+    assert.strictEqual(envE1.statusSpan.children[2].getAttribute('href'), '/gene/MET');
+  });
 
   var envE2 = createAltTxEnv({ endpointUrl: '//evil.com/steal' });
   envE2.invoke();

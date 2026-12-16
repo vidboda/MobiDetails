@@ -3245,12 +3245,24 @@ def spliceai2_seq():
                 elif getattr(genome, '_file_handle', None) is not None:
                     genome._file_handle.close()
             except Exception:
+                # ignore best-effort 2bit file-handle cleanup errors
                 pass
 
 
+def _safe_rollback(db):
+    if db is None:
+        return
+    try:
+        db.rollback()
+    except Exception:
+        # ignore rollback errors when DB connection is already closed or aborted
+        return
+
+
 # -------------------------------------------------------------------
-# web app - ajax to annotate a variant directly on an alternative NM_ transcript
-# from SpliceAI2 yellow-alert banners (CSRF-protected)
+# web app - ajax DB write endpoint to annotate a variant directly on an
+# unannotated alternative NM_ transcript from SpliceAI2 yellow-alert banners
+# (CSRF-protected non-canonical mirror of #annnotation_launcher)
 
 
 @bp.route('/spliceai2_create_alt_tx', methods=['POST'])
@@ -3260,38 +3272,22 @@ def spliceai2_create_alt_tx():
             'mobidetails_error': 'MobiDetails is currently in maintenance mode and cannot annotate new variants.'
         }), 503
 
-    chrom_regexp = md_utilities.regexp['ncbi_chrom']
-    variant_regexp = md_utilities.regexp['variant']
-    gene_symbol_regexp = md_utilities.regexp['gene_symbol']
-    ncbi_transcript_regexp = md_utilities.regexp['ncbi_transcript']
-
-    variant_ghgvs_raw = request.form.get('variant_ghgvs', '')
-    gene_symbol_raw = request.form.get('gene_symbol', '')
+    variant_id_raw = request.form.get('variant_id', '')
     refseq_raw = request.form.get('refseq', '')
-
-    match_ghgvs = re.search(
-        r'^({0}):g\.({1})\Z'.format(chrom_regexp, variant_regexp),
-        variant_ghgvs_raw,
-        re.ASCII
-    )
-    match_gene = re.search(
-        r'^({0})\Z'.format(gene_symbol_regexp),
-        gene_symbol_raw,
-        re.ASCII
-    )
-    match_refseq = re.search(
-        r'^({0})\Z'.format(ncbi_transcript_regexp),
-        refseq_raw,
-        re.ASCII
-    )
-    if not (match_ghgvs and match_gene and match_refseq and refseq_raw.startswith('NM_')):
+    if not (
+        isinstance(variant_id_raw, str) and
+        isinstance(refseq_raw, str) and
+        re.fullmatch(r'[1-9]\d{0,9}', variant_id_raw, re.ASCII) and
+        re.fullmatch(r'NM_\d+\.\d{1,2}', refseq_raw, re.ASCII)
+    ):
         return jsonify({'mobidetails_error': 'Invalid parameters.'}), 400
-
-    ncbi_chr = match_ghgvs.group(1)
-    g_var = match_ghgvs.group(2)
-    variant_ghgvs = '{0}:g.{1}'.format(ncbi_chr, g_var)
-    gene_symbol = match_gene.group(1)
-    target_refseq = match_refseq.group(1)
+    source_variant_id = int(variant_id_raw)
+    if source_variant_id > 2147483647:
+        return jsonify({'mobidetails_error': 'Invalid parameters.'}), 400
+    target_refseq = refseq_raw
+    variant_regexp = md_utilities.regexp['variant']
+    # Pre-bind before try so outer except never raises UnboundLocalError on Query 1 failure
+    variant_ghgvs = 'variant {0}'.format(source_variant_id)
 
     db = None
     try:
@@ -3300,22 +3296,41 @@ def spliceai2_create_alt_tx():
             return jsonify({'mobidetails_error': 'Database connection unavailable.'}), 503
         curs = db.cursor(cursor_factory=psycopg2.extras.DictCursor)
 
-        # Verify hg38 NCBI chromosome accession
+        # Load DB-verified hg38 genomic coordinates and gene symbol for the source variant
         curs.execute(
             """
-            SELECT name
-            FROM chromosomes
-            WHERE ncbi_name = %s
-                AND genome_version = 'hg38'
+            SELECT a.gene_symbol, b.chr, b.g_name, c.ncbi_name
+            FROM variant_feature a, variant b, chromosomes c
+            WHERE a.id = b.feature_id
+                AND b.chr = c.name
+                AND b.genome_version = c.genome_version
+                AND a.id = %s
+                AND b.genome_version = 'hg38'
             """,
-            (ncbi_chr,)
+            (source_variant_id,)
         )
-        res_chr = curs.fetchone()
-        if not res_chr:
+        res_src = curs.fetchone()
+        if not res_src:
             return jsonify({
-                'mobidetails_error': 'Unknown hg38 chromosome {0}.'.format(ncbi_chr)
+                'mobidetails_error': 'Unknown hg38 variant {0}.'.format(source_variant_id)
             }), 400
-        chrom = res_chr['name']
+
+        gene_symbol = res_src['gene_symbol']
+        chrom = res_src['chr']
+        db_ncbi_chr = res_src['ncbi_name']
+        db_g_var = res_src['g_name']
+        if not (
+            isinstance(gene_symbol, str) and
+            isinstance(chrom, str) and
+            isinstance(db_ncbi_chr, str) and
+            isinstance(db_g_var, str) and
+            gene_symbol and
+            len(db_g_var) <= 2000 and
+            re.fullmatch(r'NC_0{4}\d{2}\.\d{1,2}', db_ncbi_chr, re.ASCII) and
+            re.fullmatch(r'[\dACGTdienulpsv_>\+\*=-]+', db_g_var, re.ASCII)
+        ):
+            return jsonify({'mobidetails_error': 'Invalid stored hg38 variant coordinates.'}), 400
+        variant_ghgvs = '{0}:g.{1}'.format(db_ncbi_chr, db_g_var)
 
         # Verify target gene/transcript is enabled for variant creation
         curs.execute(
@@ -3348,7 +3363,7 @@ def spliceai2_create_alt_tx():
                 AND b.g_name = %s
                 AND b.chr = %s
             """,
-            (gene_symbol, target_refseq, g_var, chrom)
+            (gene_symbol, target_refseq, db_g_var, chrom)
         )
         res_existing = curs.fetchone()
         existing_id = res_existing['feature_id'] if res_existing else None
@@ -3363,15 +3378,16 @@ def spliceai2_create_alt_tx():
                 'already_exists': True
             })
 
-        # Query VariantValidator /auth_all on GRCh38 genomic HGVS
+        # Query VariantValidator /auth_all on DB-verified GRCh38 genomic HGVS
         vv_base_url = md_utilities.get_vv_api_url('browser')
-        if not vv_base_url:
+        allowed_vv_urls = tuple(md_utilities.urls['rest_vv_browser'].values())
+        if not vv_base_url or vv_base_url not in allowed_vv_urls:
             return jsonify({
                 'mobidetails_error': 'VariantValidator is currently unavailable. Please retry later.'
             }), 502
         vv_header = dict(md_utilities.api_agent)
         vv_url = '{0}VariantValidator/variantvalidator/GRCh38/{1}:g.{2}/auth_all?content-type=application/json'.format(
-            vv_base_url, ncbi_chr, g_var
+            vv_base_url, db_ncbi_chr, db_g_var
         )
         try:
             vv_header['Authorization'] = 'Bearer {0}'.format(md_utilities.get_vv_token())
@@ -3461,10 +3477,7 @@ def spliceai2_create_alt_tx():
                 user_ctx
             )
         except Exception:
-            try:
-                db.rollback()
-            except Exception:
-                pass
+            _safe_rollback(db)
             return jsonify({
                 'mobidetails_error': 'An unexpected error occurred while annotating {0} on {1}.'.format(
                     variant_ghgvs, target_refseq
@@ -3492,10 +3505,7 @@ def spliceai2_create_alt_tx():
                 'already_exists': False
             })
 
-        try:
-            db.rollback()
-        except Exception:
-            pass
+        _safe_rollback(db)
         if isinstance(creation_res, dict) and 'mobidetails_error' in creation_res:
             raw_err = creation_res.get('mobidetails_error')
             if raw_err is not None:
@@ -3510,11 +3520,7 @@ def spliceai2_create_alt_tx():
             )
         }), 500
     except Exception:
-        if db is not None:
-            try:
-                db.rollback()
-            except Exception:
-                pass
+        _safe_rollback(db)
         return jsonify({
             'mobidetails_error': 'A database error occurred while annotating {0} on {1}.'.format(
                 variant_ghgvs, target_refseq

@@ -4168,26 +4168,26 @@ function annotate_spliceai2_alt_tx(btnEl) {
     btnEl.disabled = false;
   }
 
-  function readDomText(elId) {
+  function readDomValue(elId) {
     if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
       var el = document.getElementById(elId);
-      if (el && typeof el.textContent === 'string') {
-        return el.textContent.replace(/^\s+|\s+$/g, '');
+      if (el && typeof el.value === 'string') {
+        return el.value.replace(/^\s+|\s+$/g, '');
       }
     }
     if (typeof $ !== 'undefined') {
       var jqEl = $('#' + elId);
-      if (jqEl && jqEl.length && typeof jqEl.text === 'function') {
-        return String(jqEl.text()).replace(/^\s+|\s+$/g, '');
+      if (jqEl && jqEl.length && typeof jqEl.val === 'function') {
+        return String(jqEl.val() || '').replace(/^\s+|\s+$/g, '');
       }
     }
     return '';
   }
 
-  var variantGhgvs = readDomText('hgvs_strict_genomic_hg38');
-  var geneSymbol = readDomText('gene_symbol');
+  var variantId = readDomValue('variant_id');
+  var validVariantIdRe = /^[1-9]\d{0,9}$/;
 
-  if (!variantGhgvs || !geneSymbol || !refseq || !endpointUrl || !validEndpointRe.test(endpointUrl)) {
+  if (!variantId || !validVariantIdRe.test(variantId) || !refseq || !endpointUrl || !validEndpointRe.test(endpointUrl)) {
     renderError('Unable to start annotation: missing variant parameters.');
     return;
   }
@@ -4216,8 +4216,7 @@ function annotate_spliceai2_alt_tx(btnEl) {
     dataType: 'json',
     headers: reqHeaders,
     data: {
-      variant_ghgvs: variantGhgvs,
-      gene_symbol: geneSymbol,
+      variant_id: variantId,
       refseq: refseq
     }
   })

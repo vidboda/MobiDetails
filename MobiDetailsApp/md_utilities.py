@@ -1008,7 +1008,8 @@ def get_value_from_tabix_file(text, tabix_file, var, variant_features, db=None):
                         if float(record[sai2_sum_col]) >= predictor_thresholds['spliceai2_mid']:
                             sai2_antisense = record
                     except ValueError:
-                        pass
+                        # skip malformed non-numeric opposite-strand summary score
+                        continue
             else:
                 return record
         elif re.search(r'(dbNSFP|revel|AlphaMissense)', tabix_file) and \
@@ -4797,7 +4798,8 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                 try:
                     max_2d_delta = max(max_2d_delta, abs(float(out_item['jDelta'])))
                 except (TypeError, ValueError):
-                    pass
+                    # ignore non-numeric '-' 2D delta placeholders
+                    continue
             if outcomes and top_1d['delta'] > max_2d_delta:
                 outcomes.insert(0, r4_outcome)
             else:
