@@ -131,6 +131,7 @@ caddPhredThresholds:
   'decipher': 'https://www.deciphergenomics.org/'
   'eigen': 'http://www.columbia.edu/~ii2135/eigen.html'
   'ensembl_t': 'http://ensembl.org/Homo_sapiens/Transcript/Summary?t='
+  'ensembl_g': 'https://www.ensembl.org/Homo_sapiens/Gene/Summary?g='
   'episignature': ''
   'evs': 'http://evs.gs.washington.edu/EVS/PopStatsServlet?searchBy=chromosome'
   'fathmm': 'http://fathmm.biocompute.org.uk/'
@@ -1077,6 +1078,7 @@ caddPhredThresholds:
   'spliceai_min': 0.2
   'spliceai_mid': 0.5
   'spliceai_max': 0.8
+  'spliceai2_sub_min': 0.05
   'spliceai2_min': 0.1
   'spliceai2_mid': 0.25
   'spliceai2_max': 0.5

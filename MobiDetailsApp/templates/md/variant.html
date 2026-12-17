@@ -19,7 +19,7 @@
 	unlink igv.min.js.map
 	ln -s igv.${VERSION}.min.js.map igv.min.js.map
 	-->
-	<script src="{{ url_for('static', filename='javascript/md_variant.js') }}?20260911" type="text/javascript"></script>
+	<script src="{{ url_for('static', filename='javascript/md_variant.js') }}?20261220" type="text/javascript"></script>
 {% endblock %}
 {% block content %}
 	<!--left menu (hidden at first)-->
@@ -1201,12 +1201,14 @@
 			{{ content('<a href="%s" target="_blank" rel="noopener noreferrer">SPiP</a> results and predictions:' | format(urls.spip)) }}
 			<div id="spip">{{ info('MobiDetails is running SPiPv2 (may last up to 20s)... <i class="fa fa-spinner w3-spin" style="font-size:24px"></i>') }}</div>
 			{# {% endif %} #}
-			{% if external_data.positions.DNAType != 'indel' or (internal_data.positions.insSize is not none and internal_data.positions.insSize < 2) %}
-				<!--dbscSNV / spliceAI / AbSplice Max-->
-				{{ section_subtitle('spliceai_subtitle', 'SpliceAI / AbSplice Max /SpliceAI2 Summary Scores') }}
+			{% if external_data.positions.DNAType != 'indel' or (internal_data.positions.insSize is not none and internal_data.positions.insSize < 2) or external_data.splicingPredictions.spliceai2Summary is not none or internal_data.noMatch.spliceai2 is not none %}
+				<!--dbscSNV / spliceAI / AbSplice / SpliceAI2 Max-->
+				{{ section_subtitle('spliceai_subtitle', 'SpliceAI / AbSplice / SpliceAI2 Max Scores') }}
 				{% if external_data.positions.DNAType != 'indel' %}
-					{{ content('This table presents <strong>SpliceAI raw delta scores (max distance: 50 bp, for academic users)</strong>, AbSplice and SpliceAI2 scores when available.<br /><span class="a_like" id="spliceai_show" onclick="content_toggle(\'spliceai_description\', \'spliceai_show\');">Show More...</span>') }}
+					{{ content('This table presents <strong>SpliceAI raw delta scores (max distance: 50 bp, for academic users)</strong>, AbSplice (SNVs only) and SpliceAI2 summary scores (for academic users) when available.<br /><span class="a_like" id="spliceai_show" onclick="content_toggle(&#39;spliceai_description&#39;, &#39;spliceai_show&#39;);">Show More...</span>') }}
                     {{ content_id('spliceai_description', 'You can also run spliceAI via the <a href="%s" target="_blank" rel="noopener noreferrer">spliceAIlookup API</a> using a distance of 500 bp, and get also raw delta scores. This may take a while especially for genes with multiple transcripts but may help you identify new deep intronic variants. This also gives the opportunity to get spliceAi scores for large insertions or deletions. <strong>Details on raw or masked delta scores are available <a href="https://github.com/Illumina/SpliceAI#frequently-asked-questions" target="_blank" rel="noopener noreferrer">here</a></strong>. While the authors state that masked scores are preferentially used for variant interprétation, raw scores (unmasked) seem to be more informative. <strong>You can get masked delta scores with a +/- 500 bp window with this <a href="%s%s-%s-%s-%s" target="_blank" rel="noopener noreferrer">link</a></strong>. For substitutions, a pre-computed score for AbSplice is diplayed when relevant. AbSplice associates SpliceAI, MMSplice and tissue-specific splice site annotations (SpliceMaps). The scores represent the probability that a given variant causes aberrant splicing in a given tissue.')|format(urls.spliceai_lookup, urls.spliceai_lookup_masked_link, external_data.VCF.chr, external_data.VCF.hg38.pos, external_data.VCF.hg38.ref, external_data.VCF.hg38.alt) }}
+				{% elif external_data.splicingPredictions.spliceai2Summary is not none or internal_data.noMatch.spliceai2 is not none %}
+					{{ content('This table presents <strong>SpliceAI2</strong> summary scores (max 1D &Delta; within +/- 32,768 bp, for academic users) when available.') }}
 				{% endif %}
 				{% if internal_data.splicingPredictions.spliceai_gene_symbol is not none %}
 					{{ danger('<strong>MobiDetails could not assertain that the pre-computed SpliceAI results matched the correct gene symbol.<br /> The gene symbol linked to the results presented in the table is: %s. <br />It is worth noting that the SpliceAI-visual results presented in the IGV browser are always computed using the transcript of interest, they may therefore be more reliable.</strong>'|format(internal_data.splicingPredictions.spliceai_gene_symbol)) }}
@@ -1260,22 +1262,9 @@
 							<tr>
 								<td class="w3-left-align"><a href="{{ urls.spliceai }}" target="_blank" title="Visit spliceAI" rel="noopener noreferrer">spliceAI</a>:</td>
 								<td class="w3-left-align">{{ internal_data.noMatch.spliceai }}</td>
-								<td class="w3-left-align"><em class="w3-small">Donor Loss, 0-1 (distance in bp), thresholds &ge; {{ "%s|%s|%s"|format(thresholds.spliceai_min, thresholds.spliceai_mid, thresholds.spliceai_max) }} for impact {{ external_data.splicingPredictions.spliceai2Summary }}</em></td>
+								<td class="w3-left-align"><em class="w3-small">Donor Loss, 0-1 (distance in bp), thresholds &ge; {{ "%s|%s|%s"|format(thresholds.spliceai_min, thresholds.spliceai_mid, thresholds.spliceai_max) }} for impact</em></td>
 							</tr>
 							{% endif %}
-                            {% if external_data.splicingPredictions.spliceai2Summary is not none %}
-                            <tr id='spliceai_dg_50_tr'><!--spliceAI DG-->
-								<td class="w3-left-align"><a href="{{ urls.spliceai2 }}" target="_blank" title="Visit spliceAI2" rel="noopener noreferrer">spliceAI2</a> Summary Score:</td>
-								<td class="w3-left-align">{{ span_color(external_data.splicingPredictions.spliceai2Summary, internal_data.splicingPredictions.spliceai2SummaryColor) }}</td>
-								<td class="w3-left-align"><em class="w3-small">SpliceAi v2, summary score coresponding to the max &Delta; score, range 0-1, thresholds &ge; {{ "%s|%s|%s"|format(thresholds.spliceai2_min, thresholds.spliceai2_mid, thresholds.spliceai2_max) }} for impact</em></td>
-							</tr>
-                            {% elif internal_data.noMatch.Spliceai2 is not none %}
-                            <tr>
-								<td class="w3-left-align"><a href="{{ urls.spliceai2 }}" target="_blank" title="Visit spliceAI2" rel="noopener noreferrer">spliceAI2</a>:</td>
-								<td class="w3-left-align">{{ internal_data.noMatch.Spliceai2 }}</td>
-								<td class="w3-left-align"><em class="w3-small">SpliceAi v2, summary score coresponding to the max &Delta; score, range 0-1, thresholds &ge; {{ "%s|%s|%s"|format(thresholds.spliceai2_min, thresholds.spliceai2_mid, thresholds.splicea2i_max) }} for impact</em></td>
-							</tr>
-                            {% endif %}
 						{% endif %}
 						<tr id="spliceai_lookup_ag_tr" style="display:none;"><!--spliceAI lookup AG-->
 							<td class="w3-left-align"><a href="{{ urls.spliceai_lookup }}" target="_blank" title="Visit spliceAI lookup" rel="noopener noreferrer">spliceAI lookup (500)</a> AG:</td>
@@ -1309,6 +1298,21 @@
 							<td class="w3-left-align">{{ internal_data.noMatch.abSplice }}</td>
 							<td class="w3-left-align"><em class="w3-small">AbSplice Max Tissue score, thresholds &ge; {{ "%s|%s|%s"|format(thresholds.absplice_min, thresholds.absplice_mid, thresholds.absplice_max) }} for impact</em></td>
 						</tr>
+						{% endif %}
+						{% if g.user['academic'] or not g.user %}
+							{% if external_data.splicingPredictions.spliceai2Summary is not none %}
+							<tr id="spliceai2_summary_tr"><!--spliceAI2 Summary Score-->
+								<td class="w3-left-align"><a href="{{ urls.spliceai2 }}" target="_blank" title="Visit spliceAI2" rel="noopener noreferrer">spliceAI2</a> Summary Score:</td>
+								<td class="w3-left-align">{{ span_color(external_data.splicingPredictions.spliceai2Summary, internal_data.splicingPredictions.spliceai2SummaryColor) }}{% if internal_data.splicingPredictions.spliceai2Top1D %} ({{ internal_data.splicingPredictions.spliceai2Top1D }}){% endif %}</td>
+								<td class="w3-left-align"><em class="w3-small">Max 1D &Delta; score 0-1 (within +/- 32,768 bp{% if internal_data.splicingPredictions.spliceai2Visual is not none and internal_data.splicingPredictions.spliceai2Visual.strand %}, strand {{ internal_data.splicingPredictions.spliceai2Visual.strand }}{% endif %}), thresholds &ge; {{ "%.2f|%.2f|%.2f"|format(thresholds.get('spliceai2_min', 0.1)|float, thresholds.get('spliceai2_mid', 0.25)|float, thresholds.get('spliceai2_max', 0.5)|float) }} for impact</em></td>
+							</tr>
+							{% elif internal_data.noMatch.spliceai2 is not none %}
+							<tr id="no_spliceai2_tr">
+								<td class="w3-left-align"><a href="{{ urls.spliceai2 }}" target="_blank" title="Visit spliceAI2" rel="noopener noreferrer">spliceAI2</a>:</td>
+								<td class="w3-left-align">{{ internal_data.noMatch.spliceai2 }}</td>
+								<td class="w3-left-align"><em class="w3-small">Max 1D &Delta; score 0-1 (within +/- 32,768 bp), thresholds &ge; {{ "%.2f|%.2f|%.2f"|format(thresholds.get('spliceai2_min', 0.1)|float, thresholds.get('spliceai2_mid', 0.25)|float, thresholds.get('spliceai2_max', 0.5)|float) }} for impact</em></td>
+							</tr>
+							{% endif %}
 						{% endif %}
 					</tbody>
 				</table>
@@ -1474,6 +1478,189 @@
 						{% endautoescape %}
 					</script>
 				</div>
+			{% endif %}
+			{% if internal_data.splicingPredictions.spliceai2Antisense is not none %}
+				{% set anti = internal_data.splicingPredictions.spliceai2Antisense %}
+				<div id="spliceai2_antisense_alert" class="w3-margin w3-panel w3-pale-red w3-leftbar w3-display-container">
+					<span class="w3-button w3-ripple w3-display-topright w3-large" onclick="this.parentElement.style.display='none';">X</span>
+					<p>
+						<strong>Opposite-strand SpliceAI2 impact detected:</strong>
+						{% set anti_score_cls = 'sai2-alert-score-max' if (anti.color or '')|upper == '#FF0000' else ('sai2-alert-score-mid' if (anti.color or '')|upper == '#FF6020' else 'sai2-alert-score-low') %}
+						{{ anti.chrom }}:{{ anti.pos }} {{ anti.ref }}&gt;{{ anti.alt }} ({{ anti.strand }} strand) summary score =
+						<span class="sai2-alert-score {{ anti_score_cls }}" style="color:{{ anti.color }};">{{ anti.score }}</span>.
+						{% if anti.mdVariants %}
+							This variant is already annotated in MobiDetails on the opposite strand:
+					</p>
+					<ul style="margin:0 0 8px 0;">
+							{% for opp in anti.mdVariants %}
+						<li>
+							<a href="{{ url_for('api.variant', variant_id=opp.feature_id, caller='browser') }}" onclick="show_loader();">{{ opp.refseq }}(<em>{{ opp.gene_symbol }}</em>):{{ hgvs_prefix(opp.refseq)|trim }}.{{ opp.c_name }}</a>
+								{% if opp.canonical %}
+							{{ signal_tag('w3-green', 'MD canonical') }}
+								{% endif %}
+						</li>
+							{% endfor %}
+					</ul>
+						{% else %}
+							{% if anti.ensgGenes %}
+							Overlapping opposite-strand gene(s):
+								{% for ensg in anti.ensgGenes %}
+									{% if not loop.first %}, {% endif %}<a href="{{ urls.ensembl_g }}{{ ensg }}" target="_blank" rel="noopener noreferrer">{{ ensg }}</a>
+								{% endfor %}.
+							{% else %}
+							Check overlapping genes on the opposite strand.
+							{% endif %}
+							{% if anti.pseudoVcf %}
+							<br />To annotate on the opposite-strand gene, paste this GRCh38 pseudo-VCF in the MobiDetails search engine:
+							<code id="sai2_antisense_pvcf">{{ anti.pseudoVcf }}</code>
+							<button type="button" onclick="$('.field_copied_span').html('');copy_from_span('sai2_antisense_pvcf');$('#sai2_antisense_pvcf_copied').html(field_copied_tag);" title="Copy GRCh38 pseudo-VCF"><i class="fa fa-clipboard" aria-hidden="true"></i></button>
+							<span id="sai2_antisense_pvcf_copied" class="field_copied_span"></span>
+							{% endif %}
+					</p>
+						{% endif %}
+				</div>
+			{% endif %}
+			{% if internal_data.splicingPredictions.spliceai2AltTranscripts %}
+				<div id="spliceai2_alt_tx_alert" class="w3-margin w3-panel w3-leftbar w3-display-container">
+					<span class="w3-button w3-ripple w3-display-topright w3-large" onclick="this.parentElement.style.display='none';">X</span>
+					<p><strong>Other <em>{{ external_data.gene.symbol }}</em> RefSeq transcript(s) with distinct strong SpliceAI2 impact (&ge; {{ '%.2f'|format(thresholds.get('spliceai2_mid', 0.25)|float) }}):</strong></p>
+					<ul style="margin:0 0 8px 0;">
+						{% for alt in internal_data.splicingPredictions.spliceai2AltTranscripts %}
+						{% set alt_score_cls = 'sai2-alert-score-max' if (alt.color or '')|upper == '#FF0000' else ('sai2-alert-score-mid' if (alt.color or '')|upper == '#FF6020' else 'sai2-alert-score-low') %}
+						<li style="margin-bottom:4px;">
+							{% if alt.inDb %}
+								<a href="{{ url_for('api.variant', variant_id=alt.featureId, caller='browser') }}" onclick="show_loader();">{{ alt.refseq }}(<em>{{ external_data.gene.symbol }}</em>):{{ hgvs_prefix(alt.refseq)|trim }}.{{ alt.cName }}</a>
+							{% else %}
+								<strong>{{ alt.refseq }}</strong>
+							{% endif %}
+							{% if alt.isCanonical %}{{ signal_tag('w3-green', 'MD canonical') }}{% endif %}
+							{% if alt.maneSelect %}{{ signal_tag('w3-green', 'MANE Select') }}{% elif alt.manePlusClinical %}{{ signal_tag('w3-green', 'MANE Plus Clinical') }}{% elif alt.refseqSelect %}{{ signal_tag('w3-green', 'RefSeq Select') }}{% endif %}
+							- max |&Delta;| = <span class="sai2-alert-score {{ alt_score_cls }}" style="color:{{ alt.color }};">{{ alt.maxDelta }}</span>: <em>{{ alt.summary }}</em>
+							{% if not alt.inDb %}
+								{% if alt.isCanonical and internal_data.admin.mappedCanonical == alt.refseq %}
+									<button type="button" class="w3-button w3-tiny w3-blue w3-round" style="margin-left:4px;padding:2px 8px;" onclick="if ($('#annnotation_launcher').is(':visible')) { this.disabled = true; $('#annnotation_launcher').trigger('click'); } if ($('#result_display').length) { $('html, body').animate({scrollTop: Math.max(0, $('#result_display').offset().top - 120)}, 300); }">Annotate canonical</button>
+								{% else %}
+									<button type="button" class="w3-button w3-tiny w3-blue w3-round sai2-alt-annotate-btn" style="margin-left:4px;padding:2px 8px;" data-refseq="{{ alt.refseq }}" data-url="{{ url_for('ajax.spliceai2_create_alt_tx') }}" data-csrf="{{ csrf_token() }}" data-gene-url="{{ url_for('md.gene', gene_symbol=external_data.gene.symbol) }}" title="Annotate this variant directly on {{ alt.refseq }}" onclick="annotate_spliceai2_alt_tx(this);">Annotate on {{ alt.refseq }}</button><span class="sai2-alt-status w3-small" style="margin-left:6px;"></span>
+								{% endif %}
+							{% endif %}
+						</li>
+						{% endfor %}
+					</ul>
+				</div>
+			{% endif %}
+			{% if internal_data.splicingPredictions.spliceai2Visual is not none and internal_data.splicingPredictions.spliceai2Visual.outcomes %}
+				{{ section_subtitle('spliceai2_outcomes_subtitle', 'Predicted SpliceAI2 outcomes') }}
+				{{ content('Each row highlights the <strong>predicted biological consequence</strong> on the displayed transcript alongside its matched <strong>2D Junction &Delta;</strong> (donor&rarr;acceptor usage change, WT to MT) and <strong>1D Site &Delta;</strong>.') }}
+				<table class="w3-table w3-centered display compact" style="width:90%;" id="spliceai2_outcomes_table">
+					<thead>
+						<tr>
+							<th class="w3-left-align" width="28%">Predicted outcome</th>
+							<th class="w3-left-align" width="34%">Predicted consequence</th>
+							<th class="w3-left-align" width="22%" title="Raw 2D splice junction usage change from the SpliceAI2 dataset (WT to MT, 0-1 scale; scores do not necessarily sum to 1, and rounding each value separately to 2 decimals from full-precision model outputs can cause a 0.01 difference between delta and MT - WT)">2D Junction &Delta;</th>
+							<th class="w3-left-align" width="16%" title="Raw 1D splice-site usage change from the SpliceAI2 dataset (WT to MT, 0-1 scale; scores do not necessarily sum to 1, and rounding each value separately to 2 decimals from full-precision model outputs can cause a 0.01 difference between delta and MT - WT)">1D Site &Delta;</th>
+						</tr>
+					</thead>
+					<tbody>
+						{% for out in internal_data.splicingPredictions.spliceai2Visual.outcomes %}
+						{% set csq_sev = out.conseqSeverity if out.conseqSeverity is defined and out.conseqSeverity in ('abolition', 'high', 'moderate', 'low', 'neutral') else ('high' if out.shortPhase == 'frameshift' else ('moderate' if out.shortPhase in ('in-frame', 'non-coding') else 'neutral')) %}
+						{% set csq_main_cls = 'sai2-csq-abolition' if csq_sev == 'abolition' else 'sai2-csq-neutral' %}
+						{% set csq_note_sev = out.conseqNoteSeverity if out.conseqNoteSeverity is defined and out.conseqNoteSeverity in ('abolition', 'high', 'moderate', 'low', 'neutral', 'warn') else ('moderate' if csq_sev in ('abolition', 'moderate') else 'warn') %}
+						<tr>
+							<td class="w3-left-align"><strong>{{ out.feat }}</strong></td>
+							<td class="w3-left-align sai2-consequence-cell"><div class="sai2-cell-line sai2-consequence-text">{% if out.conseqMain is defined and out.conseqNote is defined and out.conseqNote %}<span class="{{ csq_main_cls }}">{{ out.conseqMain }}</span> <span class="sai2-csq-{{ csq_note_sev }}">{{ out.conseqNote }}</span>{% else %}<span class="sai2-csq-{{ csq_sev }}">{{ out.consequence if out.consequence is defined else out.desc }}</span>{% endif %}{% if out.shortPhase == 'in-frame' %} <span class="sai2-phase-note">(<span class="sai2-phase-inframe" title="Multiple of 3 bp (frame-preserving length if within CDS)">in-frame</span>{% if out.phase and 'check PTC' in out.phase %}; <span class="sai2-phase-ptc" title="Included intronic sequence may introduce a premature termination codon (PTC)">check PTC</span>{% endif %})</span>{% elif out.shortPhase == 'frameshift' %} <span class="sai2-phase-note sai2-phase-frameshift" title="Not a multiple of 3 bp (frameshift if within coding sequence)">(frameshift if coding)</span>{% elif out.shortPhase == 'non-coding' %} <span class="sai2-phase-note">(non-coding transcript)</span>{% elif out.phase %} <span class="sai2-phase-note">({{ out.phase }})</span>{% endif %}</div>{% if out.coord %}<div class="sai2-cell-line sai2-raw-meta">{{ out.coord }}</div>{% endif %}</td>
+							<td class="w3-left-align">{% if out.jLines %}{% for item in out.jLines %}<div class="sai2-cell-line"><span class="sai2-delta-val" style="color:{{ item.color }};">{{ item.delta }}</span>{% if item.sub %} <span class="sai2-raw-sub">{{ item.sub }}</span>{% endif %}</div>{% if not loop.last %} {% endif %}{% endfor %}{% elif out.jColor %}<span class="sai2-delta-val" style="color:{{ out.jColor }};">{{ out.jDelta }}</span>{% if out.jSub %} <span class="sai2-raw-sub">{{ out.jSub }}</span>{% endif %}{% else %}<span class="w3-text-grey">-</span>{% endif %}</td>
+							<td class="w3-left-align">{% if out.sLines %}{% for item in out.sLines %}<div class="sai2-cell-line"><span class="sai2-delta-val" style="color:{{ item.color }};">{{ item.delta }}</span>{% if item.sub %} <span class="sai2-raw-sub">{{ item.sub }}</span>{% endif %}</div>{% if not loop.last %} {% endif %}{% endfor %}{% elif out.sColor %}<span class="sai2-delta-val" style="color:{{ out.sColor }};">{{ out.sDelta }}</span>{% if out.sSub %} <span class="sai2-raw-sub">{{ out.sSub }}</span>{% endif %}{% else %}<span class="w3-text-grey">-</span>{% endif %}</td>
+						</tr>
+						{% endfor %}
+					</tbody>
+				</table>
+				<br />
+			{% endif %}
+			{% if internal_data.splicingPredictions.spliceai2Visual is not none or (external_data.splicingPredictions.spliceai2Summary is not none and external_data.splicingPredictions.spliceai2Summary|float == 0.0) %}
+				<!--SpliceAI2-visual Sashimi SVG-->
+				{{ section_subtitle('spliceai2_visual_subtitle', 'SpliceAI2-visual results') }}
+				{% if internal_data.splicingPredictions.spliceai2Visual is not none and not internal_data.splicingPredictions.spliceai2Visual.zeroDefault %}
+					{{ content('SpliceAI2-visual displays predicted 2D splice junction and 1D splice-site usage scores (0-1 scale, not direct % of RNA-seq reads) across the transcript (+/- 32,768 bp window).<br /><span class="a_like" id="sai2_visual_show" onclick="content_toggle(&#39;spliceai2_visual_description&#39;, &#39;sai2_visual_show&#39;);">Show More...</span>') }}
+					{{ content_id('spliceai2_visual_description', '<ul><li><strong>Wild-Type (REF)</strong> and <strong>Mutant (ALT)</strong> display predicted 2D splice junction usage scores (0-1). SpliceAI2 uses a compressed non-linear scale so weaker aberrant junctions remain visible (e.g. 0.25 &approx; 1.6%, 0.40 &approx; 6.4%, 0.50 &approx; 12.5% relative RNA-seq usage, not direct read percentages). In ALT, skipped or disrupted canonical exons are drawn shorter to reflect their predicted loss of inclusion (estimated from junction scores, not RNA-seq read depth).</li><li><strong>Red arcs</strong> indicate the main gained aberrant junction; <strong>teal arcs</strong> indicate secondary competing outcomes; <strong>solid blue/slate arcs</strong> show scored canonical or non-canonical junctions (Mutant arcs display <code>ALT (&Delta;)</code> score boxes, including <code>0.00 (-&Delta;)</code> on dashed lost junctions, when span permits); <strong>dashed dark-slate arcs</strong> mark abolished junctions (&Delta; &le; -{0} to ALT &lt; 0.03, or WT &ge; 0.50 to ALT &le; 0.05); <strong>light-grey dashed arcs</strong> mark annotated RefSeq junctions not listed in the Top-3 changes (unscored); <strong>light-red dashed blocks</strong> indicate predicted exon extensions or cryptic pseudo-exons. Click any arc, affected exon, or 1D site to filter on its outcome (click outside to reset).</li><li><strong>1D Sites (ALT)</strong> shows scored donor (green) and acceptor (red) sites above 0.0; dashed bars with top caps show WT scores when |&Delta;| &ge; 0.05 (hollow circle at 0.0 for abolished sites: loss to ALT &lt; 0.03 with &Delta; &le; -0.05, or WT &ge; 0.50 to ALT &le; 0.05); small grey ticks below 0.0 mark unscored RefSeq exon boundaries.</li><li>Use <strong>Zoom &minus; / + / &plusmn;45 bp / Reset / All exons</strong> (or <code>Ctrl + mouse wheel</code> and horizontal drag) to inspect flanking exons across the +/- 32.7 kb window, and use the <strong>Strand</strong> button to switch &minus;-strand genes independently between transcript 5&prime;&rarr;3&prime; and GRCh38 (+) orientation in either scale mode. Zooming in to <strong>&plusmn;45 bp</strong> (or &ge; 7.5 px/bp) displays the GRCh38 nucleotide sequence strip (5&prime;&rarr;3&prime; complemented when displaying a &minus;-strand gene in transcript orientation, or raw GRCh38 (+) when switched to genomic orientation).</li><li><strong>Thresholds and limits of pre-computed Top-3 scores</strong>: recommended cutoffs are &ge; {0} (low), &ge; {1} (moderate), and &ge; {2} (high); in the SpliceAI2 study (GEL RNA-seq cohort, Fig. 4f), validation rates are 0.10-0.25: 30-39%, 0.25-0.50: 51-55%, 0.50-0.80: 59-74%, and &ge; 0.80: 77-89%. Pre-computed files only keep the Top 3 changes per category (DG/DL/AG/AL/JG/JL), so complex events such as a pseudo-exon whose second junction ranks below 3 may appear only partially. Intron retention does not create a new 2D junction and appears only indirectly through canonical junction and/or splice-site loss.</li></ul>'.format('%.2f'|format(thresholds.get('spliceai2_min', 0.1)|float), '%.2f'|format(thresholds.get('spliceai2_mid', 0.25)|float), '%.2f'|format(thresholds.get('spliceai2_max', 0.5)|float))) }}
+					<div id="sai2_visual_block">
+						<div id="sai2_toolbar">
+							<div class="sai2-ctrl">
+								<label for="sai2_outcome_select" class="sai2-ctrl-label"><i class="fa fa-filter"></i> Display:</label>
+								<select id="sai2_outcome_select" class="sai2-select" title="Filter displayed splicing outcomes"></select>
+							</div>
+							<div class="sai2-ctrl sai2-ctrl-scale">
+								<label for="sai2_scale_select" class="sai2-ctrl-label"><i class="fa fa-arrows-h"></i> Scale:</label>
+								<select id="sai2_scale_select" class="sai2-select" title="Choose coordinate scaling">
+									<option value="compressed" selected="selected">Compressed View</option>
+									<option value="genomic">True Genomic Scale</option>
+								</select>
+							</div>
+							<div class="sai2-ctrl sai2-ctrl-strand">
+								<span class="sai2-ctrl-label"><i class="fa fa-exchange"></i> Strand:</span>
+								<button type="button" id="sai2_strand_btn" class="sai2-zoom-btn sai2-strand-btn" onclick="toggle_spliceai2_strand();" title="Switch display orientation between transcript 5'-&gt;3' and GRCh38 (+)"><span id="sai2_strand_btn_lbl">5&prime;&rarr;3&prime;</span></button>
+							</div>
+							<div class="sai2-zoom-group" title="Zoom in/out across exons (or Ctrl + wheel and horizontal drag)">
+								<button type="button" class="sai2-zoom-btn" onclick="zoom_spliceai2_plot(1.45);" title="Zoom out"><i class="fa fa-search-minus"></i></button>
+								<button type="button" class="sai2-zoom-btn" onclick="zoom_spliceai2_plot(1/1.45);" title="Zoom in"><i class="fa fa-search-plus"></i></button>
+								<button type="button" class="sai2-zoom-btn" onclick="zoom_spliceai2_base();" title="Zoom to +/- 45 bp around variant to view GRCh38 nucleotide sequence">&plusmn;45 bp</button>
+								<button type="button" class="sai2-zoom-btn" onclick="reset_spliceai2_zoom();" title="Reset auto-fit">Reset</button>
+								<button type="button" class="sai2-zoom-btn" onclick="full_spliceai2_zoom();" title="View all local exons">All exons</button>
+								<button type="button" class="sai2-zoom-btn" onclick="download_spliceai2_svg();" title="Download current view as SVG"><i class="fa fa-download"></i> SVG</button>
+							</div>
+						</div>
+						<div id="sai2_plot_wrap">
+							<svg id="sai2_svg" viewBox="0 0 980 386" style="width:100%;height:auto;display:block;cursor:grab;"></svg>
+							<div id="sai2_hover_tip"></div>
+						</div>
+						<div id="sai2_readout_line">
+							<span id="sai2_readout_left">Hover an arc, exon, or site for details; click to filter an outcome (click outside to reset). Drag horizontally or use &minus; / + to zoom.</span>
+							<span id="sai2_window_info" class="w3-text-grey"></span>
+						</div>
+					</div>
+					<script>
+						var sai2_visual_data = {{ internal_data.splicingPredictions.spliceai2Visual.plotData | tojson }};
+						var sai2_seq_url = "{{ url_for('ajax.spliceai2_seq') }}";
+						var sai2_csrf_token = "{{ csrf_token() }}";
+					</script>
+				{% else %}
+					{{ info('No splicing change predicted by SpliceAI2 on this transcript (<strong>summary score = 0.00</strong>).') }}
+				{% endif %}
+			{% endif %}
+			{% if internal_data.splicingPredictions.spliceai2Visual is not none and internal_data.splicingPredictions.spliceai2Visual.full6 %}
+				<div id="spliceai2_raw_scores">
+					{{ section_subtitle('spliceai2_det_subtitle', 'Raw SpliceAI2 Top-3 Scores (1D Sites & 2D Junctions)') }}
+					{{ content('Top 3 predicted splicing changes per category within +/- 32,768 bp of the variant. Each cell displays raw values from the SpliceAI2 dataset: <strong>&Delta; score</strong> <span class="sai2-raw-sub">(WT to MT predicted usage on a 0-1 scale, and distance in bp from the variant; <em>donor &rarr; acceptor</em> for junctions). Scores do not necessarily sum to 1, and because each value is rounded separately to 2 decimals from full-precision model outputs, &Delta; and MT - WT may differ by 0.01</span>.') }}
+					<table class="w3-table w3-centered display compact" style="width:90%;" id="spliceai2_full_table">
+						<thead>
+							<tr>
+								<th class="w3-left-align">Effect category</th>
+								<th class="w3-left-align" width="25%">Rank 1 (strongest)</th>
+								<th class="w3-left-align" width="25%">Rank 2</th>
+								<th class="w3-left-align">Rank 3</th>
+							</tr>
+						</thead>
+						<tbody>
+							{% for row in internal_data.splicingPredictions.spliceai2Visual.full6 %}
+							<tr>
+								<td class="w3-left-align"><a href="{{ urls.spliceai2 }}" target="_blank" title="Visit spliceAI2" rel="noopener noreferrer">spliceAI2</a> {{ row.label }}:</td>
+								{% for r in row.ranks %}
+								<td class="w3-left-align">{% if r %}<span style="color:{{ r.color }};font-weight:700;">{{ r.delta }}</span> <span class="sai2-raw-sub">({{ r.detail }})</span>{% else %}<span class="w3-text-grey">-</span>{% endif %}</td>
+								{% endfor %}
+							</tr>
+							{% endfor %}
+						</tbody>
+					</table>
+					<br />
+				</div>
+			{% endif %}
+			{% if external_data.splicingPredictions.spliceai2Summary is not none or internal_data.splicingPredictions.spliceai2Visual is not none %}
+			<script>
+				var sai2_thresholds = {
+					min: {{ thresholds.get('spliceai2_min', 0.1) | float }},
+					mid: {{ thresholds.get('spliceai2_mid', 0.25) | float }},
+					max: {{ thresholds.get('spliceai2_max', 0.5) | float }}
+				};
+			</script>
 			{% endif %}
 			{# {% if exterfnal_data.positions.proteinType != "no protein" %} #}
 			<!--spliceaivisual in igv.js-->
