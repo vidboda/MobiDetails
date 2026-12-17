@@ -250,16 +250,23 @@ a :hover,.a_like :hover {
     color: #64748b;
     font-weight: 400;
 }
-.sai2-phase-badge {
-    margin-left: 5px;
-    font-weight: 600;
-    vertical-align: middle;
+.sai2-phase-note {
+    font-weight: 400;
+    color: #475569;
+    font-size: 12.5px;
 }
-#spliceai2_summary_bar {
-    border-left-color: #2196F3;
-    background-color: #f8fafc;
-    padding: 8px 14px;
-    margin: 0 0 12px 0;
+#spliceai2_alt_tx_alert {
+    background-color: #ffe0b2;
+    border-left: 6px solid #e65100 !important;
+    border-top: 1px solid #f5b971;
+    border-right: 1px solid #f5b971;
+    border-bottom: 1px solid #f5b971;
+    color: #1f2937;
+}
+#spliceai2_alt_tx_alert .sai2-alert-score {
+    background-color: rgba(255, 255, 255, 0.78);
+    padding: 0 4px;
+    border-radius: 2px;
 }
 #spliceai2_raw_scores {
     margin-top: 12px;

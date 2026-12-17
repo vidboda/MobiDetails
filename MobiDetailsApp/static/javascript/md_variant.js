@@ -1710,6 +1710,7 @@ $(document).ready(function() {
                 }
                 return meta_lines.join('\n');
               }
+              return String($(node).text()).replace(/^\s+|\s+$/g, '').replace(/\s+/g, ' ');
             }
             return val;
           }
@@ -1735,6 +1736,7 @@ $(document).ready(function() {
     for (var i = 0, ien = data.body.length; i < ien; i++) {
       var row_feat = (data.body[i] && data.body[i][0]) ? String(data.body[i][0]) : '';
       var is_sai2_row = (
+        table_id === 'spliceai2_summary_table' ||
         table_id === 'spliceai2_outcomes_table' ||
         table_id === 'spliceai2_full_table' ||
         row_feat.indexOf('spliceAI2') !== -1
@@ -1746,13 +1748,14 @@ $(document).ready(function() {
           else if (d === 'Possibly Damaging') {color_style = '#FF6020'}
           else if (d === 'Tolerated' || d === 'Neutral' || d === 'Benign' || d === 'Likely Benign') {color_style = '#00A020'}
         }
-        else if (table_title === 'dbscSNV, SpliceAI and AbSplice' || table_title === 'SpliceAI2 predicted outcomes' || table_title === 'SpliceAI2 full predictions'){
+        else if (table_title === 'dbscSNV, SpliceAI and AbSplice' || table_title === 'SpliceAI2 summary' || table_title === 'SpliceAI2 predicted outcomes' || table_title === 'SpliceAI2 full predictions'){
           // we need to split str to get actual spliceAI values
           var split_str = String(d).replace(/^\s+/, '').split(/\s+/);
           var re_sai2 = /^[+-]?\d(\.\d+)?$/;
           var re = /^\d\.\d{2}$/;
           var totest = Math.abs(parseFloat(split_str[0]));
           var is_sai2_score_col = (
+            (table_id === 'spliceai2_summary_table' && cIdx === 1) ||
             (table_id === 'spliceai2_outcomes_table' && (cIdx === 2 || cIdx === 3)) ||
             (table_id === 'spliceai2_full_table' && cIdx >= 1) ||
             (table_id === 'splicing_table' && cIdx === 1)
@@ -2054,13 +2057,16 @@ $(document).ready(function() {
         " ",
       );
     }
-    if ($('#spliceai2_summary_val').length || $('#spliceai2_nomatch_val').length || $.fn.DataTable.isDataTable('#spliceai2_outcomes_table') || $.fn.DataTable.isDataTable('#spliceai2_full_table')) {
+    if ($.fn.DataTable.isDataTable('#spliceai2_summary_table') || $('#spliceai2_summary_val').length || $('#spliceai2_nomatch_val').length || $.fn.DataTable.isDataTable('#spliceai2_outcomes_table') || $.fn.DataTable.isDataTable('#spliceai2_full_table')) {
       doc['content'].push(
         " ",
         {text: "SpliceAI2 predictions", style: "table_title", tocItem: true},
         " "
       );
-      if ($('#spliceai2_summary_val').length) {
+      if ($.fn.DataTable.isDataTable('#spliceai2_summary_table')) {
+        doc = convert_dt(config, "spliceai2_summary_table", "SpliceAI2 summary", "table_subtitle", doc);
+      }
+      else if ($('#spliceai2_summary_val').length) {
         var sai2_sum_txt = String($('#spliceai2_summary_val').text()).replace(/^\s+|\s+$/g, '').replace(/\s+/g, ' ');
         var sai2_top1d_txt = $('#spliceai2_top1d_val').length ? String($('#spliceai2_top1d_val').text()).replace(/^\s+|\s+$/g, '').replace(/\s+/g, ' ') : '';
         if (sai2_sum_txt) {
@@ -3722,13 +3728,13 @@ function render_spliceai2_sashimi() {
         pill_html = sai2_esc_html(plain_txt);
         pill_bg = '#f8fafc';
         pill_txt_col = LOST_TXT_COL;
-        pill_border = ' stroke="' + LOST_COL + '" stroke-width="0.9" stroke-opacity="0.65"';
+        pill_border = ' stroke="' + LOST_COL + '" stroke-width="0.7" stroke-opacity="0.7" shape-rendering="crispEdges"';
       }
       else if (is_partial_loss) {
         var score_str = score_val.toFixed(2);
         var delta_part = ' (' + jxn.delta.toFixed(2) + ')';
         var dual_plain = score_str + delta_part;
-        var dual_half_w = Math.max(16, Math.round(dual_plain.length * 3.25 + 4));
+        var dual_half_w = Math.max(12, Math.round(dual_plain.length * 2.85 + 2));
         if (vis_w >= Math.max(92, dual_half_w * 2 + 6)) {
           plain_txt = dual_plain;
           pill_html = '<tspan fill="' + col + '">' + sai2_esc_html(score_str) + '</tspan><tspan fill="' + LOST_TXT_COL + '">' + sai2_esc_html(delta_part) + '</tspan>';
@@ -3743,7 +3749,7 @@ function render_spliceai2_sashimi() {
         pill_html = sai2_esc_html(plain_txt);
       }
 
-      var half_w = Math.max(16, Math.round(plain_txt.length * 3.25 + 4));
+      var half_w = Math.max(12, Math.round(plain_txt.length * 2.85 + 2));
       var rect_w = half_w * 2 - 2;
       if (vis_w < Math.max(36, rect_w + 4)) {
         continue;
@@ -3790,7 +3796,7 @@ function render_spliceai2_sashimi() {
           if (pt.x < x_left + edge_pad || pt.x > x_right - edge_pad || pt.y < y_top + 6 || pt.y > y_base - 8) {
             continue;
           }
-          var box = { x1: pt.x - cand.halfW, y1: pt.y - 8, x2: pt.x + cand.halfW, y2: pt.y + 8, cx: pt.x, cy: pt.y };
+          var box = { x1: pt.x - cand.halfW, y1: pt.y - 6.5, x2: pt.x + cand.halfW, y2: pt.y + 6.5, cx: pt.x, cy: pt.y };
           var overlaps = false;
           for (var pb = 0; pb < placed_boxes.length; pb++) {
             if (sai2_boxes_overlap(box, placed_boxes[pb])) {
@@ -3823,8 +3829,8 @@ function render_spliceai2_sashimi() {
       var lbl = label_queue[li];
       var box_l = lbl.box;
       svg_parts.push('<g class="sai2-arc-grp sai2-interactive" data-oids="' + lbl.oid + '" data-tip="' + lbl.tip + '">');
-      svg_parts.push('<rect x="' + (box_l.cx - lbl.rectW * 0.5).toFixed(1) + '" y="' + (box_l.cy - 7.5).toFixed(1) + '" width="' + lbl.rectW + '" height="15" rx="2" fill="' + lbl.pillBg + '" fill-opacity="0.96"' + lbl.borderAttr + '/>');
-      svg_parts.push('<text x="' + box_l.cx.toFixed(1) + '" y="' + (box_l.cy + 3.5).toFixed(1) + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="10.5" font-weight="700" fill="' + lbl.col + '">' + lbl.html + '</text>');
+      svg_parts.push('<rect x="' + (box_l.cx - lbl.rectW * 0.5).toFixed(1) + '" y="' + (box_l.cy - 6).toFixed(1) + '" width="' + lbl.rectW + '" height="12" rx="0" fill="' + lbl.pillBg + '" fill-opacity="0.96"' + lbl.borderAttr + '/>');
+      svg_parts.push('<text x="' + box_l.cx.toFixed(1) + '" y="' + (box_l.cy + 3.2).toFixed(1) + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="9.5" font-weight="700" fill="' + lbl.col + '">' + lbl.html + '</text>');
       svg_parts.push('</g>');
     }
   }

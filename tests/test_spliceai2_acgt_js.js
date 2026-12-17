@@ -1108,7 +1108,12 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
           )
         ],
         [
-          makeCellNode([], 'Canonical loss (Exon 3->Exon 4):'),
+          {
+            _lines: [],
+            _raw: '<strong>Canonical loss (Exon 3-&gt;Exon 4):</strong>',
+            _text: 'Canonical loss (Exon 3->Exon 4):',
+            _metas: []
+          },
           makeCellNode(
             [],
             '+3 bp shift at Exon 4',
@@ -1134,6 +1139,26 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
           makeCellNode([], 'weak delta green color check'),
           makeCellNode(['+0.08 (from 0.01 to 0.09)'], '+0.08 (from 0.01 to 0.09)'),
           makeCellNode([], '-')
+        ]
+      ]
+    },
+    '#spliceai2_summary_table': {
+      header: ['Features', 'Values', 'Descriptions'],
+      rows: [
+        [
+          makeCellNode([], 'spliceAI2 Summary Score:'),
+          makeCellNode([], '0.8 (DL, +1)'),
+          makeCellNode([], 'Max 1D delta score 0-1')
+        ],
+        [
+          makeCellNode([], 'spliceAI2 Summary Score:'),
+          makeCellNode([], '0.0'),
+          makeCellNode([], 'Max 1D delta score 0-1')
+        ],
+        [
+          makeCellNode([], 'spliceAI2:'),
+          makeCellNode([], 'Variant not scored by SpliceAI2'),
+          makeCellNode([], 'Max 1D delta score 0-1')
         ]
       ]
     },
@@ -1305,7 +1330,9 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
   assert.strictEqual(outTable[2][3].text, '-0.90 (DL, 0 bp)\n-0.12 (AL, -142 bp)', '2-line negative 1D stacked');
   assert.strictEqual(outTable[2][3].color, '#FF0000', '-0.90 -> red');
 
-  // Row 3: .sai2-raw-meta clone fallback puts coord on line 2 and keeps +3 bp uncolored
+  // Row 3: HTML fallback strips <strong>/&gt; tags in col 0 and .sai2-raw-meta clone puts coord on line 2
+  assert.strictEqual(outTable[3][0].text, 'Canonical loss (Exon 3->Exon 4):', 'Plain cells in outcomes table must strip HTML tags via $(node).text()');
+  assert.strictEqual(outTable[3][0].color, '#000000');
   assert.strictEqual(outTable[3][1].text, '+3 bp shift at Exon 4\nchr1:100->500');
   assert.strictEqual(outTable[3][1].color, '#000000');
   assert.strictEqual(outTable[3][3].text, '-0.40 (AL, -11 bp)\n-0.35 (DL, -95 bp)');
@@ -1321,6 +1348,15 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
   assert.strictEqual(outTable[5][2].color, '#00A020', '+0.08 -> green');
   assert.strictEqual(outTable[5][3].text, '-');
   assert.strictEqual(outTable[5][3].color, '#000000');
+
+  // Summary table colors col 1 (0.8 red, 0.0 green, not scored black)
+  var docSum = { content: [] };
+  sandbox.convert_dt(cfg, 'spliceai2_summary_table', 'SpliceAI2 summary', 'table_subtitle', docSum);
+  var sumBody = docSum.content[3].table.body;
+  assert.strictEqual(sumBody[1][0].color, '#000000');
+  assert.strictEqual(sumBody[1][1].color, '#FF0000', 'Summary 0.8 (DL, +1) -> red');
+  assert.strictEqual(sumBody[2][1].color, '#00A020', 'Summary 0.0 -> green');
+  assert.strictEqual(sumBody[3][1].color, '#000000', 'Summary Variant not scored -> black');
 
   // Full Top-3 table colors cIdx >= 1 while leaving effect category cIdx === 0 black
   var docFull = { content: [] };
@@ -1858,7 +1894,7 @@ runTest('Mutant (ALT) renders greyed-out complete losses, dual partial-loss pill
   // Complete losses are always visible in greyed-out slate (#64748b, dashed 5,3), never display:none
   assert.strictEqual(svgStr.indexOf('style="display:none;"'), -1, 'No 2D lost arcs hidden with display:none');
   assert.ok(svgStr.indexOf('stroke="#64748b" stroke-width="1.80" stroke-dasharray="5,3" stroke-opacity="0.82"') !== -1, 'Greyed-out dashed complete-loss stroke emitted');
-  assert.ok(svgStr.indexOf('fill="#f8fafc" fill-opacity="0.96" stroke="#64748b" stroke-width="0.9" stroke-opacity="0.65"') !== -1, 'Slate-tinted pill border on complete loss');
+  assert.ok(svgStr.indexOf('fill="#f8fafc" fill-opacity="0.96" stroke="#64748b" stroke-width="0.7" stroke-opacity="0.7" shape-rendering="crispEdges"') !== -1, 'Slate-tinted pill border on complete loss');
   assert.ok(svgStr.indexOf('fill="#475569">-0.84</text>') !== -1, 'Complete loss pill displays signed delta -0.84 using residual score');
   assert.ok(svgStr.indexOf('fill="#475569">-0.81</text>') !== -1, 'Strong-site non-ghost collapse renders as complete loss -0.81');
   assert.ok(svgStr.indexOf('Lost, \u0394 -0.84, from 0.85 to 0.01') !== -1, 'Tooltip preserves exact 0.85 -> 0.01 score');
@@ -1880,7 +1916,7 @@ runTest('Mutant (ALT) renders greyed-out complete losses, dual partial-loss pill
   assert.ok(svgStr.indexOf('(WT 0.85)') !== -1);
 
   // Pan sweep: verify every emitted pill rect fits cleanly inside [x_left + 3, x_right - 3]
-  var pillRe = /<rect x="([0-9.-]+)" y="[0-9.-]+" width="([0-9.-]+)" height="15" rx="2" fill="#(?:ffffff|f8fafc)"/g;
+  var pillRe = /<rect x="([0-9.-]+)" y="[0-9.-]+" width="([0-9.-]+)" height="12" rx="0" fill="#(?:ffffff|f8fafc)"/g;
   [50, 120, 260, 420].forEach(function(shift) {
     h.ctx.sai2_state.view_min = 50 + shift;
     h.ctx.sai2_state.view_max = 1250 + shift;
