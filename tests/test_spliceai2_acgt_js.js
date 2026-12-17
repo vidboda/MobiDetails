@@ -1845,6 +1845,31 @@ runTest('1D Sites (ALT) abolition-circle rule handles strong-site collapse, boun
     exported.innerHTML.indexOf('from 0.83 to 0.03 (\u0394 -0.80)') !== -1,
     'Exported SVG must retain exact raw 0.83 -> 0.03 tooltip'
   );
+
+  // Group 7 assertions: exact TSV site.delta (-0.12 for 0.87->0.74, -0.05 for 0.54->0.50) & indel-adjusted PE exon.bp
+  var hExact = createHarness({ scale: 'genomic' });
+  hExact.ctx.init_spliceai2_visual({
+    chrom: 'chr7', pos: 150, ref: 'A', alt: 'ACGTG', strand: '+', cName: 'c.100_101insCGTG',
+    autoRegion: [50, 450], fullRegion: [50, 450], minDelta: 0.10,
+    exons: [
+      { num: 1, start: 80, end: 110, cds: true },
+      { num: 'PE', start: 201, end: 296, bp: 100, cds: false, pseudo: true, oid: 'o1', col: '#c53030', wt: 0.05, alt: 0.60 },
+      { num: 2, start: 380, end: 420, cds: true }
+    ],
+    outcomes: [{ id: 'o1', feat: 'Cryptic exon:', optLabel: 'PE', jDelta: '+0.55', sDelta: '-0.12', jSub: '', desc: 'PE' }],
+    altJxns: [], refJxns: [],
+    sites1D: [
+      { pos: 111, type: 'acc', ref: 0.87, alt: 0.74, delta: -0.12, oids: ['o1'] },
+      { pos: 130, type: 'don', ref: 0.54, alt: 0.50, delta: -0.05, oids: ['o1'] }
+    ]
+  });
+  var exactSvg = hExact.elements.sai2_svg.innerHTML;
+  assert.ok(exactSvg.indexOf('from 0.87 to 0.74 (\u0394 -0.12)') !== -1, '1D tooltip must use exact TSV delta -0.12 rather than 0.74-0.87=-0.13');
+  assert.strictEqual(exactSvg.indexOf('\u0394 -0.13'), -1, '1D tooltip must never drift to -0.13');
+  var exactGroups = extractSiteGroups(exactSvg);
+  var g130 = findGroupByPos(exactGroups, 130)[0];
+  assert.ok(g130 && parseWtLineX(g130.body) !== null, 'TSV delta -0.05 draws WT bar even when 0.50-0.54=-0.04');
+  assert.ok(exactSvg.indexOf('(+100 bp, from 0.05 to 0.60)') !== -1, 'Pseudo-exon tooltip must use indel-adjusted exon.bp (+100 bp) instead of genomic span (+96 bp)');
 });
 
 // 17. Greyed-out lost 2D junctions in Mutant (ALT): complete loss dashed slate, partial dual pill, unscored contrast, 2-pass pills & pan sweep

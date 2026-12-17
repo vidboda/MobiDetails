@@ -239,7 +239,26 @@ a :hover,.a_like :hover {
 .sai2-consequence-text {
     font-size: 13.5px;
     color: #1e293b;
+}
+.sai2-csq-high {
+    color: #b91c1c;
+    font-weight: 600;
+}
+.sai2-csq-moderate {
+    color: #c2410c;
+    font-weight: 600;
+}
+.sai2-csq-low {
+    color: #9a3412;
     font-weight: 500;
+}
+.sai2-csq-neutral {
+    color: #475569;
+    font-weight: 400;
+}
+.sai2-csq-warn {
+    color: #b45309;
+    font-weight: 600;
 }
 .sai2-raw-meta {
     font-size: 11.5px;
@@ -251,22 +270,78 @@ a :hover,.a_like :hover {
     font-weight: 400;
 }
 .sai2-phase-note {
-    font-weight: 400;
+    font-weight: 500;
     color: #475569;
     font-size: 12.5px;
 }
+.sai2-phase-inframe {
+    color: #15803d;
+    font-weight: 600;
+}
+.sai2-phase-ptc {
+    color: #b45309;
+    font-weight: 600;
+}
+.sai2-phase-frameshift {
+    color: #b91c1c;
+    font-weight: 600;
+}
 #spliceai2_alt_tx_alert {
-    background-color: #ffe0b2;
+    background-color: #ffe8c8;
     border-left: 6px solid #e65100 !important;
-    border-top: 1px solid #f5b971;
-    border-right: 1px solid #f5b971;
-    border-bottom: 1px solid #f5b971;
     color: #1f2937;
 }
-#spliceai2_alt_tx_alert .sai2-alert-score {
-    background-color: rgba(255, 255, 255, 0.78);
-    padding: 0 4px;
-    border-radius: 2px;
+#spliceai2_alt_tx_alert a {
+    color: #1d5ea8;
+    font-weight: 600;
+}
+#spliceai2_alt_tx_alert a:hover {
+    color: #b43c08;
+    text-decoration: underline;
+}
+.sai2-alert-score {
+    font-weight: 700;
+}
+.sai2-alert-score.sai2-alert-score-max {
+    color: #c80000 !important;
+}
+.sai2-alert-score.sai2-alert-score-mid {
+    color: #b43c08 !important;
+}
+.sai2-alert-score.sai2-alert-score-low {
+    color: #92400e !important;
+}
+#spliceai2_summary_table {
+    margin: 14px auto 8px !important;
+    border: 1px solid #cbd5e1 !important;
+    border-left: 5px solid #2196F3 !important;
+    background-color: #ffffff;
+}
+#spliceai2_summary_table thead th {
+    background-color: #f4f6f8 !important;
+    border-bottom: 1px solid #cbd5e1 !important;
+    padding: 8px 14px !important;
+    font-size: 13.5px;
+    color: #1e293b;
+}
+#spliceai2_summary_table tbody tr,
+#spliceai2_summary_table tbody td {
+    background-color: #ffffff !important;
+}
+#spliceai2_summary_table tbody td {
+    padding: 11px 14px !important;
+    vertical-align: middle !important;
+    font-size: 14.5px;
+}
+#spliceai2_summary_val {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+}
+#spliceai2_top1d_val {
+    font-size: 14px;
+    font-weight: 600;
+    color: #334155;
 }
 #spliceai2_raw_scores {
     margin-top: 12px;

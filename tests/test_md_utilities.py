@@ -4221,6 +4221,72 @@ def test_spliceai2_blind_audit_backend_fixes(monkeypatch):
     assert '+15 bp, in-frame' in alt_hits[0]['summary']
 
 
+def test_spliceai2_consequence_severity_and_tsv_delta_exactness():
+    # 1. Real MET Exon 14 c.3028+1G>A TSV row: verify exact TSV signed delta in sites1D (no alt-ref recomputation)
+    #    and biological impact severity tiers across in-frame skipping, frameshift truncation, extension, and coupled JL
+    vv_met = {
+        'tx_start': 116672196,
+        'tx_end': 116798386,
+        'exons': [
+            {'num': 13, 'start': 116771500, 'end': 116771654},
+            {'num': 14, 'start': 116771849, 'end': 116771989},
+            {'num': 15, 'start': 116774881, 'end': 116775111},
+        ]
+    }
+    raw_met = (
+        'chr7\t116771990\tG\tA\t+\t0.4\t0.25\t0.04\t0.08\t0.02\t0.01\t0.48\t0.27\t0.05\t'
+        '-79\t129\t-64\t0.9\t0.02\t0.01\t0.9\t0.89\t0.88\t0.0\t0.87\t0.87\t0\t-335\t3122\t'
+        '0.01\t0.01\t0.0\t0.05\t0.05\t0.01\t0.07\t0.05\t0.01\t1128\t4626\t108\t'
+        '0.12\t0.02\t0.01\t0.87\t0.89\t0.87\t0.74\t0.86\t0.86\t-142\t2890\t5398\t'
+        '0.56\t0.42\t0.27\t0.08\t0.07\t0.02\t0.64\t0.48\t0.28\t-335\t-79\t129\t2890\t2890\t2890\t'
+        '0.87\t0.2\t0.07\t0.87\t0.87\t0.07\t0.0\t0.67\t0.0\t0\t-335\t0\t2890\t-142\t5398\t0.9'
+    ).split('\t')
+    res_met = md_utilities.parse_spliceai2_record(
+        raw_met, 116771990, 'G', 'A', '+', vv_met, 'NM_000245.4', 'c.3028+1G>A'
+    )
+    by_feat = {o['feat']: o for o in res_met['outcomes']}
+    assert by_feat['Exon 14 skipping:']['conseqSeverity'] == 'moderate'
+    assert by_feat["Cryptic 5'ss (Exon 14, -79 bp):"]['conseqSeverity'] == 'high'
+    assert by_feat["Cryptic 5'ss (Exon 14, +129 bp):"]['conseqSeverity'] == 'moderate'
+    # Coupled canonical losses stay neutral so primary biological consequences stand out
+    assert by_feat['Canonical loss (Exon 14->Exon 15):']['conseqSeverity'] == 'neutral'
+    assert by_feat['Canonical loss (Exon 13->Exon 14):']['conseqSeverity'] == 'neutral'
+    # AL_0 has ref=0.87, alt=0.74 (0.74-0.87 = -0.13) but TSV delta_score_0=0.12 -> sites1D must carry -0.12
+    al_1d = [s for s in res_met['sites1D'] if s['type'] == 'acc' and s['pos'] == 116771848][0]
+    assert al_1d['delta'] == -0.12
+
+    # 2. Uncoupled canonical loss (possible intron retention or transcript loss) -> moderate with conseqMain/conseqNote
+    row_uncoupled = _make_sai2_row('chr7', 116771990, 'G', 'A', '+', summary='0.87', overrides={
+        17: '0.87', 20: '0.90', 23: '0.03', 26: '0',
+        68: '0.85', 71: '0.87', 74: '0.02', 77: '0', 80: '2890',
+    })
+    res_unc = md_utilities.parse_spliceai2_record(
+        row_uncoupled, 116771990, 'G', 'A', '+', vv_met, 'NM_000245.4'
+    )
+    unc_jl = res_unc['outcomes'][0]
+    assert unc_jl['conseqSeverity'] == 'moderate'
+    assert unc_jl['conseqMain'] == 'from 0.87 to 0.02'
+    assert 'possible intron retention or transcript loss' in unc_jl['conseqNote']
+
+    # 3. Pseudo-exon with intra-PE insertion: exons carries indel-adjusted bp and dominant-leg wt/alt
+    vv_two = {
+        'tx_start': 1000, 'tx_end': 5100,
+        'exons': [{'num': 1, 'start': 1000, 'end': 1100}, {'num': 2, 'start': 5000, 'end': 5100}]
+    }
+    row_pe_ins = _make_sai2_row('chr10', 2520, 'A', 'ACGTG', '+', summary='0.60', overrides={
+        53: '0.30', 56: '0.20', 59: '0.50', 62: str(1101 - 2520), 65: str(2500 - 2520),
+        54: '0.55', 57: '0.05', 60: '0.60', 63: str(2597 - 2520), 66: str(4999 - 2520),
+    })
+    res_pe_ins = md_utilities.parse_spliceai2_record(
+        row_pe_ins, 2520, 'A', 'ACGTG', '+', vv_two, 'NM_000002.1'
+    )
+    pe_out = res_pe_ins['outcomes'][0]
+    assert pe_out['consequence'] == '+100 bp intronic inclusion'
+    assert pe_out['conseqSeverity'] == 'high'
+    pe_box = [e for e in res_pe_ins['exons'] if e.get('pseudo')][0]
+    assert pe_box['bp'] == 100
+    assert pe_box['wt'] == 0.05 and pe_box['alt'] == 0.60
+
 
 ## Deprecated - function managed by missense_visual API, not used in MobiDetails anymore
 

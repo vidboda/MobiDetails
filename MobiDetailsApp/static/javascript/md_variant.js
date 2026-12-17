@@ -3492,9 +3492,10 @@ function render_spliceai2_sashimi() {
         var y_pseudo_top = y_base - pseudo_h;
         if (is_vis_ex) {
           var pseudo_col = is_alt ? EXT_RED : '#718096';
+          var pe_bp = (typeof exon.bp === 'number' && exon.bp > 0) ? exon.bp : (exon.end - exon.start + 1);
           var pseudo_tip = sai2_esc_html(
             'Cryptic exon: ' + data.chrom + ':' + exon.start.toLocaleString() + '\u2013' + exon.end.toLocaleString()
-            + ' (+' + (exon.end - exon.start + 1) + ' bp, from ' + (exon.wt || 0).toFixed(2) + ' to ' + (exon.alt || 0).toFixed(2) + ')'
+            + ' (+' + pe_bp + ' bp, from ' + (exon.wt || 0).toFixed(2) + ' to ' + (exon.alt || 0).toFixed(2) + ')'
           );
           var pseudo_oid = sai2_esc_html(exon.oid || '');
           svg_parts.push('<g class="sai2-arc-grp sai2-interactive" data-oids="' + pseudo_oid + '" data-tip="' + pseudo_tip + '">');
@@ -3879,7 +3880,7 @@ function render_spliceai2_sashimi() {
 
     var site_col = site.type === 'don' ? '#15803d' : '#b91c1c';
     var site_name = site.type === 'don' ? "Donor 5'ss" : "Acceptor 3'ss";
-    var delta_val = site.alt - site.ref;
+    var delta_val = (typeof site.delta === 'number' && !isNaN(site.delta)) ? site.delta : (site.alt - site.ref);
     var site_tip = sai2_esc_html(
       '1D ' + site_name + ' (' + data.chrom + ':' + site.pos.toLocaleString() + ') - from '
       + site.ref.toFixed(2) + ' to ' + site.alt.toFixed(2) + ' (\u0394 ' + (delta_val >= 0 ? '+' : '') + delta_val.toFixed(2) + ')'
