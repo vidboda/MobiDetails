@@ -1800,7 +1800,7 @@ def variant(variant_id=None, caller='browser', api_key=None):
                                 internal_data['noMatch']['spliceai2'] = 'Variant not scored by SpliceAI2'
                         elif record == 'No match in SpliceAI2':
                             # indels are only stored when non-zero, so absence cannot be reported as 0.0
-                            internal_data['noMatch']['spliceai2'] = 'Indel not present in SpliceAI2 precomputed non-zero dataset'
+                            internal_data['noMatch']['spliceai2'] = 'Indel not present in SpliceAI2 precomputed dataset'
                         else:
                             internal_data['noMatch']['spliceai2'] = record
                     # AbSplice
