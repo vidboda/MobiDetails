@@ -4248,14 +4248,15 @@ def test_spliceai2_consequence_severity_and_tsv_delta_exactness():
     assert by_feat['Exon 14 skipping:']['conseqSeverity'] == 'moderate'
     assert by_feat["Cryptic 5'ss (Exon 14, -79 bp):"]['conseqSeverity'] == 'high'
     assert by_feat["Cryptic 5'ss (Exon 14, +129 bp):"]['conseqSeverity'] == 'moderate'
-    # Coupled canonical losses stay neutral so primary biological consequences stand out
-    assert by_feat['Canonical loss (Exon 14->Exon 15):']['conseqSeverity'] == 'neutral'
+    # Abolished canonical loss (0.87 -> 0.00, 0% linear retention) gets bold-black 'abolition',
+    # whereas mild canonical drop (0.87 -> 0.67, 45.7% retention) stays 'neutral'
+    assert by_feat['Canonical loss (Exon 14->Exon 15):']['conseqSeverity'] == 'abolition'
     assert by_feat['Canonical loss (Exon 13->Exon 14):']['conseqSeverity'] == 'neutral'
     # AL_0 has ref=0.87, alt=0.74 (0.74-0.87 = -0.13) but TSV delta_score_0=0.12 -> sites1D must carry -0.12
     al_1d = [s for s in res_met['sites1D'] if s['type'] == 'acc' and s['pos'] == 116771848][0]
     assert al_1d['delta'] == -0.12
 
-    # 2. Uncoupled canonical loss (possible intron retention or transcript loss) -> moderate with conseqMain/conseqNote
+    # 2. Uncoupled abolished canonical loss (0.87 -> 0.02): bold-black conseqMain ('abolition') + burnt-orange conseqNote ('moderate')
     row_uncoupled = _make_sai2_row('chr7', 116771990, 'G', 'A', '+', summary='0.87', overrides={
         17: '0.87', 20: '0.90', 23: '0.03', 26: '0',
         68: '0.85', 71: '0.87', 74: '0.02', 77: '0', 80: '2890',
@@ -4264,9 +4265,21 @@ def test_spliceai2_consequence_severity_and_tsv_delta_exactness():
         row_uncoupled, 116771990, 'G', 'A', '+', vv_met, 'NM_000245.4'
     )
     unc_jl = res_unc['outcomes'][0]
-    assert unc_jl['conseqSeverity'] == 'moderate'
+    assert unc_jl['conseqSeverity'] == 'abolition'
+    assert unc_jl['conseqNoteSeverity'] == 'moderate'
     assert unc_jl['conseqMain'] == 'from 0.87 to 0.02'
     assert 'possible intron retention or transcript loss' in unc_jl['conseqNote']
+
+    # 2b. Uncoupled partial canonical loss (0.88 -> 0.50, 18.3% retention): moderate overall (uncoupled warning), not abolition
+    row_unc_partial = _make_sai2_row('chr7', 116771990, 'G', 'A', '+', summary='0.38', overrides={
+        17: '0.38', 20: '0.88', 23: '0.50', 26: '0',
+        68: '0.38', 71: '0.88', 74: '0.50', 77: '0', 80: '2890',
+    })
+    res_unc_p = md_utilities.parse_spliceai2_record(
+        row_unc_partial, 116771990, 'G', 'A', '+', vv_met, 'NM_000245.4'
+    )
+    assert res_unc_p['outcomes'][0]['conseqSeverity'] == 'moderate'
+    assert res_unc_p['outcomes'][0]['conseqNoteSeverity'] == 'moderate'
 
     # 3. Pseudo-exon with intra-PE insertion: exons carries indel-adjusted bp and dominant-leg wt/alt
     vv_two = {
@@ -4286,6 +4299,82 @@ def test_spliceai2_consequence_severity_and_tsv_delta_exactness():
     pe_box = [e for e in res_pe_ins['exons'] if e.get('pseudo')][0]
     assert pe_box['bp'] == 100
     assert pe_box['wt'] == 0.05 and pe_box['alt'] == 0.60
+
+    # 4. Canonical abolition boundary cases:
+    #    - 0.85 -> 0.00 (0.00% retention) and 0.82 -> 0.07 (0.06% retention) and 0.45 -> 0.00 (0.00% retention): 'abolition'
+    #    - 0.80 -> 0.66 (56.2% retention), leaky 0.98 -> 0.47 (11.0% retention), weak basal 0.25 -> 0.02, and non-canonical JL: 'neutral'
+    vv_four = {
+        'tx_start': 1000, 'tx_end': 9000,
+        'exons': [
+            {'num': 2, 'start': 1000, 'end': 1100},
+            {'num': 3, 'start': 3000, 'end': 3100},
+            {'num': 4, 'start': 5000, 'end': 5100},
+            {'num': 5, 'start': 7000, 'end': 7100},
+        ]
+    }
+    row_multi_jl = _make_sai2_row('chr1', 5101, 'G', 'A', '+', summary='0.85', overrides={
+        # Coupled skipping Exon 3->Exon 5 (+0.73) and multi-exon skipping Exon 2->Exon 5 (+0.10)
+        53: '0.73', 56: '0.03', 59: '0.77', 62: str(3101 - 5101), 65: str(6999 - 5101),
+        54: '0.10', 57: '0.00', 60: '0.10', 63: str(1101 - 5101), 66: str(6999 - 5101),
+        # JL_0: Exon 4->Exon 5 (5101 -> 6999): 0.85 -> 0.00 (-0.85) -> abolition
+        68: '0.85', 71: '0.85', 74: '0.00', 77: '0', 80: str(6999 - 5101),
+        # JL_1: Exon 3->Exon 4 (3101 -> 4999): 0.82 -> 0.07 (-0.75) -> abolition
+        69: '0.75', 72: '0.82', 75: '0.07', 78: str(3101 - 5101), 81: str(4999 - 5101),
+        # JL_2: Exon 2->Exon 3 (1101 -> 2999): 0.80 -> 0.66 (-0.14) -> neutral
+        70: '0.14', 73: '0.80', 76: '0.66', 79: str(1101 - 5101), 82: str(2999 - 5101),
+    })
+    res_mjl = md_utilities.parse_spliceai2_record(
+        row_multi_jl, 5101, 'G', 'A', '+', vv_four, 'NM_000003.1'
+    )
+    mjl_by_feat = {o['feat']: o for o in res_mjl['outcomes']}
+    assert mjl_by_feat['Canonical loss (Exon 4->Exon 5):']['conseqSeverity'] == 'abolition'
+    assert mjl_by_feat['Canonical loss (Exon 3->Exon 4):']['conseqSeverity'] == 'abolition'
+    assert mjl_by_feat['Canonical loss (Exon 2->Exon 3):']['conseqSeverity'] == 'neutral'
+
+    # Leaky high-WT drop (0.98 -> 0.47, delta=0.51, ~11% retention), regulated wipeout (0.45 -> 0.00), and non-canonical JL (0.40 -> 0.00)
+    row_edge_jl = _make_sai2_row('chr1', 5101, 'G', 'A', '+', summary='0.51', overrides={
+        53: '0.50', 56: '0.02', 59: '0.52', 62: str(1101 - 5101), 65: str(6999 - 5101),
+        # JL_0: Exon 4->Exon 5 leaky 0.98 -> 0.47 (-0.51) -> neutral
+        68: '0.51', 71: '0.98', 74: '0.47', 77: '0', 80: str(6999 - 5101),
+        # JL_1: Exon 3->Exon 4 regulated wipeout 0.45 -> 0.00 (-0.45) -> abolition
+        69: '0.45', 72: '0.45', 75: '0.00', 78: str(3101 - 5101), 81: str(4999 - 5101),
+        # JL_2: Non-canonical Exon 2->Exon 4 (1101 -> 4999) 0.40 -> 0.00 (-0.40) -> neutral
+        70: '0.40', 73: '0.40', 76: '0.00', 79: str(1101 - 5101), 82: str(4999 - 5101),
+    })
+    res_ejl = md_utilities.parse_spliceai2_record(
+        row_edge_jl, 5101, 'G', 'A', '+', vv_four, 'NM_000003.1'
+    )
+    ejl_by_feat = {o['feat']: o for o in res_ejl['outcomes']}
+    assert ejl_by_feat['Canonical loss (Exon 4->Exon 5):']['conseqSeverity'] == 'neutral'
+    assert ejl_by_feat['Canonical loss (Exon 3->Exon 4):']['conseqSeverity'] == 'abolition'
+    assert ejl_by_feat['Non-canonical junction loss (Exon 2->Exon 4):']['conseqSeverity'] == 'neutral'
+
+    # 5. Rule 4 1D canonical boundary abolition vs Rule 4 out-of-bounds
+    vv_long_intron = {
+        'tx_start': 1000, 'tx_end': 60100,
+        'exons': [{'num': 1, 'start': 1000, 'end': 1100}, {'num': 2, 'start': 60000, 'end': 60100}]
+    }
+    row_r4_abol = _make_sai2_row('chr1', 1101, 'G', 'A', '+', summary='0.88', overrides={
+        17: '0.88', 20: '0.90', 23: '0.02', 26: '0',
+    })
+    res_r4_abol = md_utilities.parse_spliceai2_record(
+        row_r4_abol, 1101, 'G', 'A', '+', vv_long_intron, 'NM_000004.1'
+    )
+    r4_abol = res_r4_abol['outcomes'][0]
+    assert r4_abol['feat'] == '1D Donor loss:'
+    assert r4_abol['conseqSeverity'] == 'abolition'
+    assert r4_abol['conseqNoteSeverity'] == 'moderate'
+    assert r4_abol['conseqMain'] == "from 0.90 to 0.02 (Exon 1 canonical 5'ss)"
+
+    row_r4_oob = _make_sai2_row('chr1', 1050, 'G', 'A', '+', summary='0.60', overrides={
+        17: '0.60', 20: '0.80', 23: '0.20', 26: '-200',
+    })
+    res_r4_oob = md_utilities.parse_spliceai2_record(
+        row_r4_oob, 1050, 'G', 'A', '+', vv_long_intron, 'NM_000004.1'
+    )
+    r4_oob = res_r4_oob['outcomes'][0]
+    assert r4_oob['conseqSeverity'] == 'neutral'
+    assert r4_oob['conseqNoteSeverity'] == 'neutral'
 
 
 ## Deprecated - function managed by missense_visual API, not used in MobiDetails anymore

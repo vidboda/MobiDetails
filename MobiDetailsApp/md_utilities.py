@@ -3715,6 +3715,7 @@ def _find_spliceai2_exon_site(g_pos, tx_exons, strand, tx_start, tx_end, site_ty
 _SAI2_WT_ARC_MIN = 0.05
 _SAI2_ECHO_WT_MIN = 0.20
 _SAI2_RETENTION_REF_MIN = 0.30
+_SAI2_ABOLITION_RETENTION_MAX = 0.01
 _SAI2_BASAL_WT_MIN = 0.40
 _SAI2_EXON_MIN_HEIGHT_SCALE = 0.25
 _SAI2_ARC_VISIBLE_MIN = 0.02
@@ -3879,6 +3880,12 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
     def is_intra_insertion(dist_val, ref_score):
         # in SpliceAI2/model.py, bases inside an insertion collapse to dist == len(ref)-1 and have ref == 0.0
         return indel_delta > 0 and dist_val == (len(ref_seq) - 1) and ref_score == 0.0
+
+    def is_canonical_abolition(ref_val, alt_val, delta_val):
+        # canonical 2D/1D loss with >= 99% linear usage collapse ((alt / ref)^3 <= 0.01)
+        if ref_val < _SAI2_RETENTION_REF_MIN or delta_val < sai2_mid:
+            return False
+        return (max(0.0, alt_val) / ref_val) ** 3 <= _SAI2_ABOLITION_RETENTION_MAX
 
     def get_phase_tag(nt_delta, is_gain):
         if is_non_coding:
@@ -4619,6 +4626,7 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
             if conseq_note:
                 r2_out['conseqMain'] = conseq_main
                 r2_out['conseqNote'] = conseq_note
+                r2_out['conseqNoteSeverity'] = 'warn'
             outcomes.append(r2_out)
             alt_jxns.append({
                 'd': jg['dPos'], 'a': jg['aPos'], 'score': jg['alt'],
@@ -4799,6 +4807,10 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                 r3_main = 'from {0:.2f} to {1:.2f}'.format(jl['ref'], jl['alt'])
                 r3_note = extra_note.strip()
                 r3_conseq = 'from {0:.2f} to {1:.2f}{2}'.format(jl['ref'], jl['alt'], extra_note)
+                is_r3_abolished = bool(
+                    is_canon and is_canonical_abolition(jl['ref'], jl['alt'], jl['delta'])
+                )
+                r3_sev = 'abolition' if is_r3_abolished else ('moderate' if (is_canon and r3_note) else 'neutral')
                 r3_out = {
                     'id': loss_id,
                     'feat': feat,
@@ -4811,12 +4823,13 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                     'desc': '{0}, {1}'.format(r3_coord, r3_conseq),
                     'coord': r3_coord,
                     'consequence': r3_conseq,
-                    'conseqSeverity': 'moderate' if (is_canon and r3_note) else 'neutral',
+                    'conseqSeverity': r3_sev,
                     'shortPhase': ''
                 }
                 if r3_note:
                     r3_out['conseqMain'] = r3_main
                     r3_out['conseqNote'] = r3_note
+                    r3_out['conseqNoteSeverity'] = 'moderate' if is_canon else 'neutral'
                 outcomes.append(r3_out)
             jl['oid'] = loss_id
             jl['shortDesc'] = feat.rstrip(':')
@@ -4869,6 +4882,7 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
             r4_intra_ins = bool(top_1d['sign'] > 0 and is_intra_insertion(top_1d['dist'], top_1d['ref']))
             r4_ex_note = ''
             e_idx = -1
+            e_shift = None
             if top_1d_outside:
                 r4_ex_note = ' (outside transcript span {0}:{1}-{2})'.format(chrom, tx_start, tx_end)
             elif r4_intra_ins:
@@ -4924,17 +4938,34 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
             r4_s_color = get_splice_predictor_color('spliceai2', top_1d['delta'])
             r4_s_sub = '({0}, {1})'.format(top_1d['short'], _sai2_bp_offset(top_1d['dist']))
             r4_coord = '{0}:{1}'.format(chrom, top_1d['gPos'])
-            r4_main = 'from {0:.2f} to {1:.2f}'.format(top_1d['ref'], top_1d['alt'])
-            r4_note = '{0} {1}'.format(r4_ex_note.strip(), r4_reason).strip()
+            is_r4_canon_abolished = bool(
+                top_1d['sign'] < 0
+                and not top_1d_outside
+                and e_idx != -1
+                and e_shift == 0
+                and is_canonical_abolition(top_1d['ref'], top_1d['alt'], top_1d['delta'])
+            )
+            if is_r4_canon_abolished:
+                r4_main = 'from {0:.2f} to {1:.2f}{2}'.format(top_1d['ref'], top_1d['alt'], r4_ex_note)
+                r4_note = r4_reason
+            else:
+                r4_main = 'from {0:.2f} to {1:.2f}'.format(top_1d['ref'], top_1d['alt'])
+                r4_note = '{0} {1}'.format(r4_ex_note.strip(), r4_reason).strip()
             r4_conseq = 'from {0:.2f} to {1:.2f}{2} {3}'.format(
                 top_1d['ref'], top_1d['alt'], r4_ex_note, r4_reason
             )
             if top_1d_outside:
                 r4_sev = 'neutral'
+                r4_note_sev = 'neutral'
+            elif is_r4_canon_abolished:
+                r4_sev = 'abolition'
+                r4_note_sev = 'moderate'
             elif e_idx != -1 or r4_intra_ins:
                 r4_sev = 'moderate'
+                r4_note_sev = 'moderate'
             else:
                 r4_sev = 'low'
+                r4_note_sev = 'low'
             r4_outcome = {
                 'id': r4_oid,
                 'feat': label_map.get(top_1d['short'], '1D {0}:'.format(top_1d['short'])),
@@ -4947,6 +4978,7 @@ def parse_spliceai2_record(record, pos, ref, alt, strand, vv_tx_info, transcript
                 'coord': r4_coord,
                 'consequence': r4_conseq,
                 'conseqSeverity': r4_sev,
+                'conseqNoteSeverity': r4_note_sev,
                 'conseqMain': r4_main,
                 'conseqNote': r4_note,
                 'shortPhase': ''
