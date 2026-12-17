@@ -1556,8 +1556,8 @@
 						<tr>
 							<th class="w3-left-align" width="28%">Predicted outcome</th>
 							<th class="w3-left-align" width="34%">Predicted consequence</th>
-							<th class="w3-left-align" width="22%" title="Predicted change in 2D splice junction usage (WT to MT, 0-1 scale; scores are rounded to 2 decimals, so MT - WT may differ by 0.01)">2D Junction &Delta;</th>
-							<th class="w3-left-align" width="16%" title="Predicted change in 1D splice-site usage (WT to MT, 0-1 scale; scores are rounded to 2 decimals, so MT - WT may differ by 0.01)">1D Site &Delta;</th>
+							<th class="w3-left-align" width="22%" title="Raw 2D splice junction usage change from the SpliceAI2 dataset (WT to MT, 0-1 scale; scores do not necessarily sum to 1, and rounding each value separately to 2 decimals from full-precision model outputs can cause a 0.01 difference between delta and MT - WT)">2D Junction &Delta;</th>
+							<th class="w3-left-align" width="16%" title="Raw 1D splice-site usage change from the SpliceAI2 dataset (WT to MT, 0-1 scale; scores do not necessarily sum to 1, and rounding each value separately to 2 decimals from full-precision model outputs can cause a 0.01 difference between delta and MT - WT)">1D Site &Delta;</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -1629,7 +1629,7 @@
 			{% if internal_data.splicingPredictions.spliceai2Visual is not none and internal_data.splicingPredictions.spliceai2Visual.full6 %}
 				<div id="spliceai2_raw_scores">
 					{{ section_subtitle('spliceai2_det_subtitle', 'Raw SpliceAI2 Top-3 Scores (1D Sites & 2D Junctions)') }}
-					{{ content('Top 3 predicted splicing changes per category within +/- 32,768 bp of the variant. Each cell shows: <strong>&Delta; score</strong> <span class="sai2-raw-sub">(predicted WT to MT usage score on a 0-1 scale, and distance in bp from the variant; <em>donor &rarr; acceptor</em> for junctions; values are rounded to 2 decimals, so MT - WT may differ by 0.01)</span>.') }}
+					{{ content('Top 3 predicted splicing changes per category within +/- 32,768 bp of the variant. Each cell displays raw values from the SpliceAI2 dataset: <strong>&Delta; score</strong> <span class="sai2-raw-sub">(WT to MT predicted usage on a 0-1 scale, and distance in bp from the variant; <em>donor &rarr; acceptor</em> for junctions). Scores do not necessarily sum to 1, and because each value is rounded separately to 2 decimals from full-precision model outputs, &Delta; and MT - WT may differ by 0.01</span>.') }}
 					<table class="w3-table w3-centered display compact" style="width:90%;" id="spliceai2_full_table">
 						<thead>
 							<tr>
