@@ -19,7 +19,7 @@
 	unlink igv.min.js.map
 	ln -s igv.${VERSION}.min.js.map igv.min.js.map
 	-->
-	<script src="{{ url_for('static', filename='javascript/md_variant.js') }}?20261218" type="text/javascript"></script>
+	<script src="{{ url_for('static', filename='javascript/md_variant.js') }}?20261220" type="text/javascript"></script>
 {% endblock %}
 {% block content %}
 	<!--left menu (hidden at first)-->
@@ -145,13 +145,6 @@
 		{% endif %}
 		</div>
 	</div>
-	{% set has_spliceai2 = (
-		external_data.splicingPredictions.spliceai2Summary is not none
-		or internal_data.noMatch.spliceai2 is not none
-		or internal_data.splicingPredictions.spliceai2Visual is not none
-		or internal_data.splicingPredictions.spliceai2Antisense is not none
-		or internal_data.splicingPredictions.spliceai2AltTranscripts
-	) %}
 	<div class="w3-hide-medium w3-hide-small w3-bar w3-light-grey w3-card" style="width:100%;z-index:500;position:fixed" id="page_menu">
 		<a href="#nomenclatures" class="w3-bar-item w3-button w3-mobile">Nomenclatures</a>
 		{# {% if internal_data.nomenclatures.cName is not none %} #}
@@ -165,9 +158,6 @@
 		<a href="#predictions" class="w3-bar-item w3-button w3-mobile">Predictions</a>
 		{% if internal_data.nomenclatures.cName is not none %}
 			<a href="#splicing" class="w3-bar-item w3-button w3-mobile">Splicing</a>
-			{% if external_data.nomenclatures.cName is not none and has_spliceai2 %}
-			<a href="#spliceai2" class="w3-bar-item w3-button w3-mobile">SpliceAI2</a>
-			{% endif %}
 			{% if external_data.positions.proteinType == 'missense' %}
 			<a href="#missense" class="w3-bar-item w3-button w3-mobile">Missense</a>
 			{% endif %}
@@ -1211,12 +1201,14 @@
 			{{ content('<a href="%s" target="_blank" rel="noopener noreferrer">SPiP</a> results and predictions:' | format(urls.spip)) }}
 			<div id="spip">{{ info('MobiDetails is running SPiPv2 (may last up to 20s)... <i class="fa fa-spinner w3-spin" style="font-size:24px"></i>') }}</div>
 			{# {% endif %} #}
-			{% if external_data.positions.DNAType != 'indel' or (internal_data.positions.insSize is not none and internal_data.positions.insSize < 2) %}
-				<!--dbscSNV / spliceAI / AbSplice Max-->
-				{{ section_subtitle('spliceai_subtitle', 'SpliceAI / AbSplice Max Scores') }}
+			{% if external_data.positions.DNAType != 'indel' or (internal_data.positions.insSize is not none and internal_data.positions.insSize < 2) or external_data.splicingPredictions.spliceai2Summary is not none or internal_data.noMatch.spliceai2 is not none %}
+				<!--dbscSNV / spliceAI / AbSplice / SpliceAI2 Max-->
+				{{ section_subtitle('spliceai_subtitle', 'SpliceAI / AbSplice / SpliceAI2 Max Scores') }}
 				{% if external_data.positions.DNAType != 'indel' %}
-					{{ content('This table presents <strong>SpliceAI raw delta scores (max distance: 50 bp, for academic users)</strong> and AbSplice (SNVs only) when available.<br /><span class="a_like" id="spliceai_show" onclick="content_toggle(&#39;spliceai_description&#39;, &#39;spliceai_show&#39;);">Show More...</span>') }}
+					{{ content('This table presents <strong>SpliceAI raw delta scores (max distance: 50 bp, for academic users)</strong>, AbSplice (SNVs only) and SpliceAI2 summary scores (for academic users) when available.<br /><span class="a_like" id="spliceai_show" onclick="content_toggle(&#39;spliceai_description&#39;, &#39;spliceai_show&#39;);">Show More...</span>') }}
                     {{ content_id('spliceai_description', 'You can also run spliceAI via the <a href="%s" target="_blank" rel="noopener noreferrer">spliceAIlookup API</a> using a distance of 500 bp, and get also raw delta scores. This may take a while especially for genes with multiple transcripts but may help you identify new deep intronic variants. This also gives the opportunity to get spliceAi scores for large insertions or deletions. <strong>Details on raw or masked delta scores are available <a href="https://github.com/Illumina/SpliceAI#frequently-asked-questions" target="_blank" rel="noopener noreferrer">here</a></strong>. While the authors state that masked scores are preferentially used for variant interprétation, raw scores (unmasked) seem to be more informative. <strong>You can get masked delta scores with a +/- 500 bp window with this <a href="%s%s-%s-%s-%s" target="_blank" rel="noopener noreferrer">link</a></strong>. For substitutions, a pre-computed score for AbSplice is diplayed when relevant. AbSplice associates SpliceAI, MMSplice and tissue-specific splice site annotations (SpliceMaps). The scores represent the probability that a given variant causes aberrant splicing in a given tissue.')|format(urls.spliceai_lookup, urls.spliceai_lookup_masked_link, external_data.VCF.chr, external_data.VCF.hg38.pos, external_data.VCF.hg38.ref, external_data.VCF.hg38.alt) }}
+				{% elif external_data.splicingPredictions.spliceai2Summary is not none or internal_data.noMatch.spliceai2 is not none %}
+					{{ content('This table presents <strong>SpliceAI2</strong> summary scores (max 1D &Delta; within +/- 32,768 bp, for academic users) when available.') }}
 				{% endif %}
 				{% if internal_data.splicingPredictions.spliceai_gene_symbol is not none %}
 					{{ danger('<strong>MobiDetails could not assertain that the pre-computed SpliceAI results matched the correct gene symbol.<br /> The gene symbol linked to the results presented in the table is: %s. <br />It is worth noting that the SpliceAI-visual results presented in the IGV browser are always computed using the transcript of interest, they may therefore be more reliable.</strong>'|format(internal_data.splicingPredictions.spliceai_gene_symbol)) }}
@@ -1306,6 +1298,21 @@
 							<td class="w3-left-align">{{ internal_data.noMatch.abSplice }}</td>
 							<td class="w3-left-align"><em class="w3-small">AbSplice Max Tissue score, thresholds &ge; {{ "%s|%s|%s"|format(thresholds.absplice_min, thresholds.absplice_mid, thresholds.absplice_max) }} for impact</em></td>
 						</tr>
+						{% endif %}
+						{% if g.user['academic'] or not g.user %}
+							{% if external_data.splicingPredictions.spliceai2Summary is not none %}
+							<tr id="spliceai2_summary_tr"><!--spliceAI2 Summary Score-->
+								<td class="w3-left-align"><a href="{{ urls.spliceai2 }}" target="_blank" title="Visit spliceAI2" rel="noopener noreferrer">spliceAI2</a> Summary Score:</td>
+								<td class="w3-left-align">{{ span_color(external_data.splicingPredictions.spliceai2Summary, internal_data.splicingPredictions.spliceai2SummaryColor) }}{% if internal_data.splicingPredictions.spliceai2Top1D %} ({{ internal_data.splicingPredictions.spliceai2Top1D }}){% endif %}</td>
+								<td class="w3-left-align"><em class="w3-small">Max 1D &Delta; score 0-1 (within +/- 32,768 bp{% if internal_data.splicingPredictions.spliceai2Visual is not none and internal_data.splicingPredictions.spliceai2Visual.strand %}, strand {{ internal_data.splicingPredictions.spliceai2Visual.strand }}{% endif %}), thresholds &ge; {{ "%.2f|%.2f|%.2f"|format(thresholds.get('spliceai2_min', 0.1)|float, thresholds.get('spliceai2_mid', 0.25)|float, thresholds.get('spliceai2_max', 0.5)|float) }} for impact</em></td>
+							</tr>
+							{% elif internal_data.noMatch.spliceai2 is not none %}
+							<tr id="no_spliceai2_tr">
+								<td class="w3-left-align"><a href="{{ urls.spliceai2 }}" target="_blank" title="Visit spliceAI2" rel="noopener noreferrer">spliceAI2</a>:</td>
+								<td class="w3-left-align">{{ internal_data.noMatch.spliceai2 }}</td>
+								<td class="w3-left-align"><em class="w3-small">Max 1D &Delta; score 0-1 (within +/- 32,768 bp), thresholds &ge; {{ "%.2f|%.2f|%.2f"|format(thresholds.get('spliceai2_min', 0.1)|float, thresholds.get('spliceai2_mid', 0.25)|float, thresholds.get('spliceai2_max', 0.5)|float) }} for impact</em></td>
+							</tr>
+							{% endif %}
 						{% endif %}
 					</tbody>
 				</table>
@@ -1472,27 +1479,6 @@
 					</script>
 				</div>
 			{% endif %}
-			{# {% if exterfnal_data.positions.proteinType != "no protein" %} #}
-			<!--spliceaivisual in igv.js-->
-			<br />
-			{{ section_subtitle('spliceai_visual_subtitle', 'SpliceAI-visual results') }}
-				<div id="igv_desc" style="display:none">
-					{{ content('SpliceAI-visual displays SpliceAI raw (absolute) predictions on the IGV browser.<br/><span class="a_like" id="sai_visual_show" onclick="content_toggle(\'spliceai_visual_description\', \'sai_visual_show\');">Show More...</span>') }}
-                    {{ content_id('spliceai_visual_description', '<ul><li>Green and red highlights show the variation site on the wild-type and mutant track, respectively</li><li>Positive orange bars represent predicted acceptor sites ([0;1]), and negative blue bars donor sites ([-1;0]), the spliceai raw score being the absolute value.</li><li>The first track is the spliceai prediction for the entire MANE transcript.</li><li>The second track is the prediction for the variant, +/- 10kb inside the transcript (i.e. not considering intergenic nucleotides).</li><li>The "inserted nucleotides" track is used to display the scores of the nucleotides being part of the insertion (empty if no insertion)</li><li>You can download the <a href="{0}" target="_blank" rel="noopener noreferrer">Wild-type</a> and <a href="{1}" target="_blank" rel="noopener noreferrer">mutant</a> <span id="full_transcript_download"></span> bedgraphs in order to load them in your own Desktop IGV or the UCSC genome browser.</li><li><strong>Important notice: </strong>if your intronic variant is located more than 10kb from one of the two flanking exons, you are advised to click on the <strong>"SpliceAI-visual full transcript"</strong> button at the top of this text. Depending on the size of your transcript, within 30s-10 minutes (for the DMD gene, the bad news), <strong>the whole transcript prediction including the variant will appear as a new track in the igv.js browser</strong>, allowing a more accurate prediction for your variant. <strong>The good news being that if it has already been computed, it will load automatically.</strong></li><li><strong><a href="{2}" target="_blank" rel="noopener noreferrer">How to cite</a>?</strong></li></ul>'.format(url_for("static", filename="resources/spliceai/transcripts/{0}.bedGraph.gz".format(external_data.gene.RefSeqTranscript)), url_for("static", filename="resources/spliceai/variants/{0}.bedGraph.gz".format(external_data.variantId)), url_for("md.about", _anchor="disclaimer"))) }}
-				</div>
-				<div id="igv_com">
-					{{ content('MobiDetails is running spliceai to bring you SpliceAI-visual... <i class="fa fa-spinner w3-spin" style="font-size:24px"></i>') }}
-				</div>
-				<div id="igv_div">
-				</div>
-				<br />
-			{# {% endfif %} #}
-		</div>
-		{% if has_spliceai2 %}
-		<!-- Section : SpliceAI2 predictions -->
-		<hr />
-		{{ section_title('spliceai2', 'SpliceAI2 predictions') }}
-		<div class="w3-responsive w3-container">
 			{% if internal_data.splicingPredictions.spliceai2Antisense is not none %}
 				{% set anti = internal_data.splicingPredictions.spliceai2Antisense %}
 				<div id="spliceai2_antisense_alert" class="w3-margin w3-panel w3-pale-red w3-leftbar w3-display-container">
@@ -1562,33 +1548,6 @@
 					</ul>
 				</div>
 			{% endif %}
-			{% if external_data.splicingPredictions.spliceai2Summary is not none or internal_data.noMatch.spliceai2 is not none %}
-				<table class="w3-table w3-centered display compact" style="width:90%;" id="spliceai2_summary_table">
-					<thead>
-						<tr>
-							<th class="w3-left-align" width="28%" data-orderable="false">Features</th>
-							<th class="w3-left-align" width="26%" data-orderable="false">Values</th>
-							<th class="w3-left-align" data-orderable="false">Descriptions</th>
-						</tr>
-					</thead>
-					<tbody>
-						{% if external_data.splicingPredictions.spliceai2Summary is not none %}
-						<tr id="spliceai2_summary_tr">
-							<td class="w3-left-align"><strong><a href="{{ urls.spliceai2 }}" target="_blank" title="Visit spliceAI2" rel="noopener noreferrer">spliceAI2</a> Summary Score:</strong></td>
-							<td class="w3-left-align"><span id="spliceai2_summary_val">{{ span_color(external_data.splicingPredictions.spliceai2Summary, internal_data.splicingPredictions.spliceai2SummaryColor) }}</span>{% if internal_data.splicingPredictions.spliceai2Top1D %}<span id="spliceai2_top1d_val"> ({{ internal_data.splicingPredictions.spliceai2Top1D }})</span>{% endif %}</td>
-							<td class="w3-left-align"><em class="w3-small">Max 1D &Delta; score 0-1 (within +/- 32,768 bp{% if internal_data.splicingPredictions.spliceai2Visual is not none and internal_data.splicingPredictions.spliceai2Visual.strand %}, strand {{ internal_data.splicingPredictions.spliceai2Visual.strand }}{% endif %}), thresholds &ge; {{ "%.2f|%.2f|%.2f"|format(thresholds.get('spliceai2_min', 0.1)|float, thresholds.get('spliceai2_mid', 0.25)|float, thresholds.get('spliceai2_max', 0.5)|float) }} for impact</em></td>
-						</tr>
-						{% elif internal_data.noMatch.spliceai2 is not none %}
-						<tr id="spliceai2_nomatch_tr">
-							<td class="w3-left-align"><strong><a href="{{ urls.spliceai2 }}" target="_blank" title="Visit spliceAI2" rel="noopener noreferrer">spliceAI2</a>:</strong></td>
-							<td class="w3-left-align"><span id="spliceai2_nomatch_val">{{ internal_data.noMatch.spliceai2 }}</span></td>
-							<td class="w3-left-align"><em class="w3-small">Max 1D &Delta; score 0-1 (within +/- 32,768 bp), thresholds &ge; {{ "%.2f|%.2f|%.2f"|format(thresholds.get('spliceai2_min', 0.1)|float, thresholds.get('spliceai2_mid', 0.25)|float, thresholds.get('spliceai2_max', 0.5)|float) }} for impact</em></td>
-						</tr>
-						{% endif %}
-					</tbody>
-				</table>
-				<br />
-			{% endif %}
 			{% if internal_data.splicingPredictions.spliceai2Visual is not none and internal_data.splicingPredictions.spliceai2Visual.outcomes %}
 				{{ section_subtitle('spliceai2_outcomes_subtitle', 'Predicted SpliceAI2 outcomes') }}
 				{{ content('Each row highlights the <strong>predicted biological consequence</strong> on the displayed transcript alongside its matched <strong>2D Junction &Delta;</strong> (donor&rarr;acceptor usage change, WT to MT) and <strong>1D Site &Delta;</strong>.') }}
@@ -1622,7 +1581,7 @@
 				{{ section_subtitle('spliceai2_visual_subtitle', 'SpliceAI2-visual results') }}
 				{% if internal_data.splicingPredictions.spliceai2Visual is not none and not internal_data.splicingPredictions.spliceai2Visual.zeroDefault %}
 					{{ content('SpliceAI2-visual displays pre-computed 2D splice junction and 1D splice site usage predictions (cube-root scale u^0.33, not linear % RNA-seq) across the transcript (+/- 32,768 bp window).<br /><span class="a_like" id="sai2_visual_show" onclick="content_toggle(&#39;spliceai2_visual_description&#39;, &#39;sai2_visual_show&#39;);">Show More...</span>') }}
-					{{ content_id('spliceai2_visual_description', '<ul><li><strong>Mutant (ALT)</strong> and <strong>Wild-Type (REF)</strong> display pre-computed 2D junction usage scores in [0, 1] on a cube-root scale (u^0.33; e.g. 0.25 &approx; 1.6%, 0.40 &approx; 6.4%, 0.50 &approx; 12.5% relative RNA-seq usage, not linear read percentages). Canonical exon heights in ALT are scaled using the estimated linear retention ratio (max(alt, maxGain) / ref)^3 on lost canonical junctions (ref &ge; 0.30) when an exon is skipped or both flanking junctions decrease (not RNA-seq coverage).</li><li><strong>Red arcs</strong> indicate the primary gained aberrant junction; <strong>teal arcs</strong> indicate secondary competing outcomes; <strong>solid blue/slate arcs</strong> show TSV-scored canonical or non-canonical junctions (partial losses show dual-colored <code>ALT (&Delta;)</code> pills when span permits); <strong>dashed dark-slate arcs</strong> mark completely lost or abolished junctions (&Delta; &le; -{0} to ALT &lt; 0.03, or WT &ge; 0.50 to ALT &le; 0.05); <strong>light-grey dashed arcs</strong> mark annotated RefSeq junctions absent from the Top-3 &Delta; TSV (unscored); <strong>light-red dashed blocks</strong> indicate predicted exon extensions or cryptic pseudo-exons. Click any arc, affected exon, or 1D site to filter on its outcome (click outside to reset).</li><li><strong>1D Sites (ALT)</strong> shows only real TSV-scored donor (green) and acceptor (red) sites above 0.0; dashed bars with top caps show WT scores when |&Delta;| &ge; 0.05 (hollow circle at 0.0 for abolished sites: loss to ALT &lt; 0.03 with &Delta; &le; -0.05, or WT &ge; 0.50 to ALT &le; 0.05); small grey ticks below 0.0 mark unscored RefSeq boundaries.</li><li>Use <strong>Zoom &minus; / + / &plusmn;45 bp / Reset / All exons</strong> (or <code>Ctrl + mouse wheel</code> and horizontal drag) to inspect flanking exons across the +/- 32.7 kb window, and use the <strong>Strand</strong> button to switch &minus;-strand genes independently between transcript 5&prime;&rarr;3&prime; and GRCh38 (+) orientation in either scale mode. Zooming in to <strong>&plusmn;45 bp</strong> (or &ge; 7.5 px/bp) displays the GRCh38 nucleotide sequence strip (5&prime;&rarr;3&prime; complemented when displaying a &minus;-strand gene in transcript orientation, or raw GRCh38 (+) when switched to genomic orientation).</li><li><strong>Thresholds and pre-computed Top-3 TSV limits</strong>: Illumina cutoffs are &ge; {0} (low / high recall), &ge; {1} (moderate), and &ge; {2} (high); GEL RNA-seq validation rates (Fig. 4f) are 0.10-0.25: 30-39%, 0.25-0.50: 51-55%, 0.50-0.80: 59-74%, and &ge; 0.80: 77-89%. Pre-computed TSV files retain only the Top 3 &Delta; events per category (DG/DL/AG/AL/JG/JL), so complex events such as a pseudo-exon whose 2nd junction ranks &gt;3 may appear partial compared to full model inference + Viterbi decoding. Intron retention produces no 2D gained junction (JG) and appears only indirectly as canonical JL and/or DL/AL loss.</li></ul>'.format('%.2f'|format(thresholds.get('spliceai2_min', 0.1)|float), '%.2f'|format(thresholds.get('spliceai2_mid', 0.25)|float), '%.2f'|format(thresholds.get('spliceai2_max', 0.5)|float))) }}
+					{{ content_id('spliceai2_visual_description', '<ul><li><strong>Wild-Type (REF)</strong> and <strong>Mutant (ALT)</strong> display pre-computed 2D junction usage scores in [0, 1] on a cube-root scale (u^0.33; e.g. 0.25 &approx; 1.6%, 0.40 &approx; 6.4%, 0.50 &approx; 12.5% relative RNA-seq usage, not linear read percentages). Canonical exon heights in ALT are scaled using the estimated linear retention ratio (max(alt, maxGain) / ref)^3 on lost canonical junctions (ref &ge; 0.30) when an exon is skipped or both flanking junctions decrease (not RNA-seq coverage).</li><li><strong>Red arcs</strong> indicate the primary gained aberrant junction; <strong>teal arcs</strong> indicate secondary competing outcomes; <strong>solid blue/slate arcs</strong> show TSV-scored canonical or non-canonical junctions (Mutant arcs display <code>ALT (&Delta;)</code> score pills, including <code>0.00 (-&Delta;)</code> on dashed lost junctions, when visible span permits); <strong>dashed dark-slate arcs</strong> mark completely lost or abolished junctions (&Delta; &le; -{0} to ALT &lt; 0.03, or WT &ge; 0.50 to ALT &le; 0.05); <strong>light-grey dashed arcs</strong> mark annotated RefSeq junctions absent from the Top-3 &Delta; TSV (unscored); <strong>light-red dashed blocks</strong> indicate predicted exon extensions or cryptic pseudo-exons. Click any arc, affected exon, or 1D site to filter on its outcome (click outside to reset).</li><li><strong>1D Sites (ALT)</strong> shows only real TSV-scored donor (green) and acceptor (red) sites above 0.0; dashed bars with top caps show WT scores when |&Delta;| &ge; 0.05 (hollow circle at 0.0 for abolished sites: loss to ALT &lt; 0.03 with &Delta; &le; -0.05, or WT &ge; 0.50 to ALT &le; 0.05); small grey ticks below 0.0 mark unscored RefSeq boundaries.</li><li>Use <strong>Zoom &minus; / + / &plusmn;45 bp / Reset / All exons</strong> (or <code>Ctrl + mouse wheel</code> and horizontal drag) to inspect flanking exons across the +/- 32.7 kb window, and use the <strong>Strand</strong> button to switch &minus;-strand genes independently between transcript 5&prime;&rarr;3&prime; and GRCh38 (+) orientation in either scale mode. Zooming in to <strong>&plusmn;45 bp</strong> (or &ge; 7.5 px/bp) displays the GRCh38 nucleotide sequence strip (5&prime;&rarr;3&prime; complemented when displaying a &minus;-strand gene in transcript orientation, or raw GRCh38 (+) when switched to genomic orientation).</li><li><strong>Thresholds and pre-computed Top-3 TSV limits</strong>: Illumina cutoffs are &ge; {0} (low / high recall), &ge; {1} (moderate), and &ge; {2} (high); GEL RNA-seq validation rates (Fig. 4f) are 0.10-0.25: 30-39%, 0.25-0.50: 51-55%, 0.50-0.80: 59-74%, and &ge; 0.80: 77-89%. Pre-computed TSV files retain only the Top 3 &Delta; events per category (DG/DL/AG/AL/JG/JL), so complex events such as a pseudo-exon whose 2nd junction ranks &gt;3 may appear partial compared to full model inference + Viterbi decoding. Intron retention produces no 2D gained junction (JG) and appears only indirectly as canonical JL and/or DL/AL loss.</li></ul>'.format('%.2f'|format(thresholds.get('spliceai2_min', 0.1)|float), '%.2f'|format(thresholds.get('spliceai2_mid', 0.25)|float), '%.2f'|format(thresholds.get('spliceai2_max', 0.5)|float))) }}
 					<div id="sai2_visual_block">
 						<div id="sai2_toolbar">
 							<div class="sai2-ctrl">
@@ -1694,6 +1653,7 @@
 					<br />
 				</div>
 			{% endif %}
+			{% if external_data.splicingPredictions.spliceai2Summary is not none or internal_data.splicingPredictions.spliceai2Visual is not none %}
 			<script>
 				var sai2_thresholds = {
 					min: {{ thresholds.get('spliceai2_min', 0.1) | float }},
@@ -1701,8 +1661,23 @@
 					max: {{ thresholds.get('spliceai2_max', 0.5) | float }}
 				};
 			</script>
+			{% endif %}
+			{# {% if exterfnal_data.positions.proteinType != "no protein" %} #}
+			<!--spliceaivisual in igv.js-->
+			<br />
+			{{ section_subtitle('spliceai_visual_subtitle', 'SpliceAI-visual results') }}
+				<div id="igv_desc" style="display:none">
+					{{ content('SpliceAI-visual displays SpliceAI raw (absolute) predictions on the IGV browser.<br/><span class="a_like" id="sai_visual_show" onclick="content_toggle(\'spliceai_visual_description\', \'sai_visual_show\');">Show More...</span>') }}
+                    {{ content_id('spliceai_visual_description', '<ul><li>Green and red highlights show the variation site on the wild-type and mutant track, respectively</li><li>Positive orange bars represent predicted acceptor sites ([0;1]), and negative blue bars donor sites ([-1;0]), the spliceai raw score being the absolute value.</li><li>The first track is the spliceai prediction for the entire MANE transcript.</li><li>The second track is the prediction for the variant, +/- 10kb inside the transcript (i.e. not considering intergenic nucleotides).</li><li>The "inserted nucleotides" track is used to display the scores of the nucleotides being part of the insertion (empty if no insertion)</li><li>You can download the <a href="{0}" target="_blank" rel="noopener noreferrer">Wild-type</a> and <a href="{1}" target="_blank" rel="noopener noreferrer">mutant</a> <span id="full_transcript_download"></span> bedgraphs in order to load them in your own Desktop IGV or the UCSC genome browser.</li><li><strong>Important notice: </strong>if your intronic variant is located more than 10kb from one of the two flanking exons, you are advised to click on the <strong>"SpliceAI-visual full transcript"</strong> button at the top of this text. Depending on the size of your transcript, within 30s-10 minutes (for the DMD gene, the bad news), <strong>the whole transcript prediction including the variant will appear as a new track in the igv.js browser</strong>, allowing a more accurate prediction for your variant. <strong>The good news being that if it has already been computed, it will load automatically.</strong></li><li><strong><a href="{2}" target="_blank" rel="noopener noreferrer">How to cite</a>?</strong></li></ul>'.format(url_for("static", filename="resources/spliceai/transcripts/{0}.bedGraph.gz".format(external_data.gene.RefSeqTranscript)), url_for("static", filename="resources/spliceai/variants/{0}.bedGraph.gz".format(external_data.variantId)), url_for("md.about", _anchor="disclaimer"))) }}
+				</div>
+				<div id="igv_com">
+					{{ content('MobiDetails is running spliceai to bring you SpliceAI-visual... <i class="fa fa-spinner w3-spin" style="font-size:24px"></i>') }}
+				</div>
+				<div id="igv_div">
+				</div>
+				<br />
+			{# {% endfif %} #}
 		</div>
-		{% endif %}
 		<!-- Section : miRNA target sites predictions -->
 		{% if external_data.positions.DNAType == 'substitution' and internal_data.noMatch.dbmts is none and external_data.miRNATargetSitesPredictions.mirandaCategory is not none %}
 			<hr />

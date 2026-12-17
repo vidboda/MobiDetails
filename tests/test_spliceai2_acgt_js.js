@@ -24,6 +24,13 @@ assert.strictEqual(/\b(let|const)\s+[A-Za-z_$]/.test(sai2Code), false, 'ES6 let/
 assert.strictEqual(/=>/.test(sai2Code), false, 'ES6 arrow functions forbidden in SpliceAI2 JS');
 assert.strictEqual(/`/.test(sai2Code), false, 'ES6 template literals forbidden in SpliceAI2 JS');
 
+var selfLines = fs.readFileSync(__filename, 'utf8').split('\n').filter(function(ln) {
+  return ln.indexOf('ES6 ') === -1;
+}).join('\n');
+assert.strictEqual(/\b(let|const)\s+[A-Za-z_$]/.test(selfLines), false, 'ES6 let/const forbidden in test_spliceai2_acgt_js.js');
+assert.strictEqual(new RegExp('=' + '>').test(selfLines), false, 'ES6 arrow functions forbidden in test_spliceai2_acgt_js.js');
+assert.strictEqual(new RegExp('\\x60').test(selfLines), false, 'ES6 template literals forbidden in test_spliceai2_acgt_js.js');
+
 function createHarness(options) {
   options = options || {};
   var elements = {};
@@ -338,7 +345,21 @@ function makeChunkSeq(start, end, overrides) {
 }
 
 var passed = 0;
+var pendingAsync = 0;
+var asyncQueue = [];
+
+process.on('exit', function(code) {
+  if (code === 0 && pendingAsync !== 0) {
+    throw new Error('Async test did not finish before process exit (pendingAsync=' + pendingAsync + ')');
+  }
+});
+
 function runTest(name, fn) {
+  if (fn.length >= 1) {
+    pendingAsync++;
+    asyncQueue.push({ name: name, fn: fn });
+    return;
+  }
   fn();
   passed++;
   console.log('  PASS:', name);
@@ -994,12 +1015,13 @@ runTest('resolve_corner_anchor snaps both o1 and o2 arcs to comma-joined ext.oid
     return parseFloat(m[2]);
   }
 
-  // y_base for Mutant (ALT) track is 122; EXON_H = 30:
-  // o1,o2 box: ext_h = 0.30 * 30 = 9 -> yTop = 122 - 9 = 113.00
-  // o3 box: ext_h = 0.90 * 30 = 27 -> yTop = 122 - 27 = 95.00
-  assert.strictEqual(getArcGroupEndY('o1'), 113.0, 'o1 snaps to merged o1,o2 extension box top');
-  assert.strictEqual(getArcGroupEndY('o2'), 113.0, 'o2 snaps to merged o1,o2 extension box top');
-  assert.strictEqual(getArcGroupEndY('o3'), 95.0, 'o3 snaps to its own extension box top');
+  // SAI2_MUT_Y_BASE for Mutant (ALT) track is 227; SAI2_EXON_H = 30:
+  // o1,o2 box: ext_h = 0.30 * 30 = 9 -> yTop = 227 - 9 = 218.00
+  // o3 box: ext_h = 0.90 * 30 = 27 -> yTop = 227 - 27 = 200.00
+  assert.strictEqual(h.ctx.SAI2_MUT_Y_BASE, 227, 'Expected SAI2_MUT_Y_BASE = 227');
+  assert.strictEqual(getArcGroupEndY('o1'), h.ctx.SAI2_MUT_Y_BASE - 9, 'o1 snaps to merged o1,o2 extension box top');
+  assert.strictEqual(getArcGroupEndY('o2'), h.ctx.SAI2_MUT_Y_BASE - 9, 'o2 snaps to merged o1,o2 extension box top');
+  assert.strictEqual(getArcGroupEndY('o3'), h.ctx.SAI2_MUT_Y_BASE - 27, 'o3 snaps to its own extension box top');
   assert.ok(svg.indexOf('data-oids="o1,o2"') !== -1, 'Merged extension box exposes comma-joined data-oids');
 });
 
@@ -1142,26 +1164,6 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
         ]
       ]
     },
-    '#spliceai2_summary_table': {
-      header: ['Features', 'Values', 'Descriptions'],
-      rows: [
-        [
-          makeCellNode([], 'spliceAI2 Summary Score:'),
-          makeCellNode([], '0.8 (DL, +1)'),
-          makeCellNode([], 'Max 1D delta score 0-1')
-        ],
-        [
-          makeCellNode([], 'spliceAI2 Summary Score:'),
-          makeCellNode([], '0.0'),
-          makeCellNode([], 'Max 1D delta score 0-1')
-        ],
-        [
-          makeCellNode([], 'spliceAI2:'),
-          makeCellNode([], 'Variant not scored by SpliceAI2'),
-          makeCellNode([], 'Max 1D delta score 0-1')
-        ]
-      ]
-    },
     '#spliceai2_full_table': {
       header: ['Effect category', 'Rank 1 (strongest)', 'Rank 2', 'Rank 3'],
       rows: [
@@ -1174,7 +1176,7 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
       ]
     },
     '#splicing_table': {
-      header: ['Predictor', 'Score', 'Description'],
+      header: ['Features', 'Values', 'Descriptions'],
       rows: [
         [
           makeCellNode([], 'AbSplice Max Score:'),
@@ -1185,6 +1187,36 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
           makeCellNode([], 'spliceAI DG:'),
           makeCellNode([], '0.54 (17)'),
           makeCellNode([], 'SpliceAI1 donor gain')
+        ],
+        [
+          makeCellNode([], 'spliceAI2 Summary Score:'),
+          makeCellNode([], '0.8 (DL, +1)'),
+          makeCellNode([], 'Max 1D delta score 0-1')
+        ],
+        [
+          makeCellNode([], 'spliceAI2 Summary Score:'),
+          makeCellNode([], '0.50 (DG, +2)'),
+          makeCellNode([], 'Max 1D delta score 0-1')
+        ],
+        [
+          makeCellNode([], 'spliceAI2 Summary Score:'),
+          makeCellNode([], '0.25 (AG, -2)'),
+          makeCellNode([], 'Max 1D delta score 0-1')
+        ],
+        [
+          makeCellNode([], 'spliceAI2 Summary Score:'),
+          makeCellNode([], '0.10 (AL, -1)'),
+          makeCellNode([], 'Max 1D delta score 0-1')
+        ],
+        [
+          makeCellNode([], 'spliceAI2 Summary Score:'),
+          makeCellNode([], '0.00'),
+          makeCellNode([], 'Max 1D delta score 0-1')
+        ],
+        [
+          makeCellNode([], 'spliceAI2:'),
+          makeCellNode([], 'Variant not scored by SpliceAI2'),
+          makeCellNode([], 'Max 1D delta score 0-1')
         ]
       ]
     }
@@ -1349,14 +1381,11 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
   assert.strictEqual(outTable[5][3].text, '-');
   assert.strictEqual(outTable[5][3].color, '#000000');
 
-  // Summary table colors col 1 (0.8 red, 0.0 green, not scored black)
-  var docSum = { content: [] };
-  sandbox.convert_dt(cfg, 'spliceai2_summary_table', 'SpliceAI2 summary', 'table_subtitle', docSum);
-  var sumBody = docSum.content[3].table.body;
-  assert.strictEqual(sumBody[1][0].color, '#000000');
-  assert.strictEqual(sumBody[1][1].color, '#FF0000', 'Summary 0.8 (DL, +1) -> red');
-  assert.strictEqual(sumBody[2][1].color, '#00A020', 'Summary 0.0 -> green');
-  assert.strictEqual(sumBody[3][1].color, '#000000', 'Summary Variant not scored -> black');
+  assert.strictEqual(
+    convertDtSrc.indexOf('spliceai2_summary_table'),
+    -1,
+    'convert_dt must not reference removed spliceai2_summary_table'
+  );
 
   // Full Top-3 table colors cIdx >= 1 while leaving effect category cIdx === 0 black
   var docFull = { content: [] };
@@ -1393,13 +1422,21 @@ runTest('convert_dt preserves stacked .sai2-cell-line cells and colors by line-1
   delete sandbox.sai2_thresholds;
   tables['#spliceai2_full_table'] = origFull;
 
-  // Verify non-spliceai2_outcomes_table does not attach custom format.body and preserves AbSplice/SpliceAI1 coloring
+  // Unified #splicing_table colors AbSplice, SpliceAI1, and SpliceAI2 (>= boundaries, 0.00 green, noMatch black)
   var doc2 = { content: [] };
-  sandbox.convert_dt(cfg, 'splicing_table', 'dbscSNV, SpliceAI and AbSplice', 'table_subtitle', doc2);
+  sandbox.convert_dt(cfg, 'splicing_table', 'dbscSNV, SpliceAI, AbSplice and SpliceAI2', 'table_subtitle', doc2);
   assert.strictEqual(capturedExportOpts['#splicing_table'], cfg.exportOptions, 'Other tables keep original exportOptions');
   var splBody = doc2.content[3].table.body;
-  assert.strictEqual(splBody[1][1].color, '#FF0000', 'splicing_table AbSplice 0.25 -> red');
+  assert.strictEqual(splBody[1][1].color, '#FF0000', 'splicing_table AbSplice 0.2500 -> red');
   assert.strictEqual(splBody[2][1].color, '#FF6020', 'splicing_table SpliceAI1 0.54 -> orange');
+  assert.strictEqual(splBody[3][0].color, '#000000', 'splicing_table SpliceAI2 feature col 0 stays black');
+  assert.strictEqual(splBody[3][1].color, '#FF0000', 'splicing_table SpliceAI2 0.8 (DL, +1) -> red');
+  assert.strictEqual(splBody[3][2].color, '#000000', 'splicing_table SpliceAI2 description col 2 stays black');
+  assert.strictEqual(splBody[4][1].color, '#FF0000', 'splicing_table SpliceAI2 0.50 >= 0.50 -> red');
+  assert.strictEqual(splBody[5][1].color, '#FF6020', 'splicing_table SpliceAI2 0.25 >= 0.25 -> orange');
+  assert.strictEqual(splBody[6][1].color, '#FFA020', 'splicing_table SpliceAI2 0.10 >= 0.10 -> amber');
+  assert.strictEqual(splBody[7][1].color, '#00A020', 'splicing_table SpliceAI2 0.00 -> green');
+  assert.strictEqual(splBody[8][1].color, '#000000', 'splicing_table SpliceAI2 noMatch -> black');
 
   // Verify deepExtend blocks prototype-pollution keys and does not mutate target arrays
   var maliciousProtoPayload = JSON.parse('{"__proto__":{"pollutedSai2":true},"constructor":{"prototype":{"pollutedSai2":true}},"safe":1}');
@@ -1920,11 +1957,14 @@ runTest('Mutant (ALT) renders greyed-out complete losses, dual partial-loss pill
   assert.strictEqual(svgStr.indexOf('style="display:none;"'), -1, 'No 2D lost arcs hidden with display:none');
   assert.ok(svgStr.indexOf('stroke="#64748b" stroke-width="1.80" stroke-dasharray="5,3" stroke-opacity="0.82"') !== -1, 'Greyed-out dashed complete-loss stroke emitted');
   assert.ok(svgStr.indexOf('fill="#f8fafc" fill-opacity="0.96" stroke="#64748b" stroke-width="0.7" stroke-opacity="0.7" shape-rendering="crispEdges"') !== -1, 'Slate-tinted pill border on complete loss');
-  assert.ok(svgStr.indexOf('fill="#475569">-0.84</text>') !== -1, 'Complete loss pill displays signed delta -0.84 using residual score');
-  assert.ok(svgStr.indexOf('fill="#475569">-0.81</text>') !== -1, 'Strong-site non-ghost collapse renders as complete loss -0.81');
+  assert.ok(svgStr.indexOf('fill="#475569">0.01 (-0.84)</text>') !== -1, 'Complete loss pill displays final (delta) 0.01 (-0.84)');
+  assert.strictEqual(svgStr.indexOf('>-0.84</text>'), -1, 'Complete loss pill must not omit final score');
+  assert.ok(svgStr.indexOf('fill="#475569">0.04 (-0.81)</text>') !== -1, 'Strong-site non-ghost collapse renders 0.04 (-0.81)');
+  assert.strictEqual(svgStr.indexOf('>-0.81</text>'), -1, 'Strong-site collapse pill must not omit final score');
   assert.ok(svgStr.indexOf('Lost, \u0394 -0.84, from 0.85 to 0.01') !== -1, 'Tooltip preserves exact 0.85 -> 0.01 score');
 
-  // Partial losses emit single solid arc + dual-colored pill when wide enough
+  // Gained and partial-loss arcs emit dual-colored final (delta) pills when wide enough
+  assert.ok(svgStr.indexOf('<tspan fill="#c53030">0.70</tspan><tspan fill="#475569"> (+0.62)</tspan>') !== -1, 'Gained exon-skipping arc renders dual 0.70 (+0.62) pill');
   assert.ok(svgStr.indexOf('stroke="#2b6cb0"') !== -1);
   assert.ok(svgStr.indexOf('<tspan fill="#2b6cb0">0.35</tspan><tspan fill="#475569"> (-0.50)</tspan>') !== -1, 'Canonical partial loss renders dual pill');
   assert.ok(svgStr.indexOf('<tspan fill="#64748b">0.25</tspan><tspan fill="#475569"> (-0.30)</tspan>') !== -1, 'Non-canonical partial loss preserves #64748b');
@@ -1932,8 +1972,9 @@ runTest('Mutant (ALT) renders greyed-out complete losses, dual partial-loss pill
   // Unscored RefSeq arcs use distinct lighter #cbd5e1 dashed stroke and zero numeric pill
   assert.ok(svgStr.indexOf('stroke="#cbd5e1" stroke-width="1.15" stroke-dasharray="3,3" stroke-opacity="0.72"') !== -1, 'Unscored RefSeq arcs stay visually lighter (#cbd5e1)');
 
-  // Inline ALT legend uses #64748b for Lost delta and #cbd5e1 for Unscored
-  assert.ok(svgStr.indexOf('>Lost \u0394</text>') !== -1);
+  // Inline ALT legend uses #64748b for Lost and #cbd5e1 for Unscored
+  assert.ok(svgStr.indexOf('>Lost</text>') !== -1, 'Mutant legend renders Lost');
+  assert.strictEqual(svgStr.indexOf('>Lost \u0394</text>'), -1, 'Obsolete Lost delta-only legend label removed');
   assert.ok(svgStr.indexOf('>Unscored</text>') !== -1);
 
   // Wild-Type (REF) track stays untouched with WT 0.85 (#718096) and never emits ALT Lost label
@@ -1957,13 +1998,13 @@ runTest('Mutant (ALT) renders greyed-out complete losses, dual partial-loss pill
     }
   });
 
-  // Narrow span fallback (36 <= vis_w < 92): hides (-0.50) delta suffix AND renders plain >0.35</text>
+  // Narrow span fallback (36 <= vis_w < 84): hides (-0.50) delta suffix AND renders plain >0.35</text>
   h.ctx.sai2_state.view_min = -400;
   h.ctx.sai2_state.view_max = 2600;
   h.ctx.render_spliceai2_sashimi();
   var narrowSvg = h.elements.sai2_svg.innerHTML;
   assert.strictEqual(narrowSvg.indexOf('<tspan fill="#2b6cb0">0.35</tspan>'), -1, 'Narrow partial-loss arc hides wide dual pill');
-  assert.ok(narrowSvg.indexOf('>0.35</text>') !== -1, 'Narrow partial-loss arc in 36..91 px range renders plain 0.35 pill');
+  assert.ok(narrowSvg.indexOf('>0.35</text>') !== -1, 'Narrow partial-loss arc in 36..83 px range renders plain 0.35 pill');
 
   // lostGhost without numeric delta uses ref-derived signed pill / (Lost, ...) tooltip (never WT), and 65-char cName truncates cleanly
   var noDeltaData = {
@@ -1982,7 +2023,7 @@ runTest('Mutant (ALT) renders greyed-out complete losses, dual partial-loss pill
   var noDeltaSvg = h.elements.sai2_svg.innerHTML;
   assert.strictEqual(noDeltaSvg.indexOf('(WT 0.01)'), -1, 'Mutant track must never show (WT 0.01) on lostGhost without delta');
   assert.ok(noDeltaSvg.indexOf('Lost, from 0.85 to 0.01') !== -1, 'lostGhost tooltip derives from ref->alt cleanly');
-  assert.ok(noDeltaSvg.indexOf('>-0.84</text>') !== -1, 'lostGhost pill derives signed delta when ref present');
+  assert.ok(noDeltaSvg.indexOf('>0.01 (-0.84)</text>') !== -1, 'lostGhost pill derives final (signed delta) when ref present');
   var truncMatch = /<text x="([0-9.]+)" y="14" text-anchor="middle"[^>]*><title>([^<]+)<\/title>([^<]+)<\/text>/.exec(noDeltaSvg);
   assert.ok(truncMatch, 'Long 65+ char cName renders <title> + truncated label');
   assert.strictEqual(truncMatch[2].indexOf('c.12345+1234'), 0);
@@ -2108,4 +2149,865 @@ runTest('Click-to-filter toggles outcomes from arcs, exons, pseudo-exons, and 1D
   assert.ok(h.ctx.sai2_state.view_min < initViewMin, 'Drag > 4 px pans view');
 });
 
-console.log('All ' + passed + ' SpliceAI2 A/C/G/T Node.js tests passed!');
+// 19. Consolidation of SpliceAI2 back inside #splicing & #splicing_table across templates, CSS, and JS
+runTest('SpliceAI2 consolidates inside #splicing & #splicing_table with indel guards, &#39; onclicks, and cache-busters', function() {
+  var baseHtmlPath = path.resolve(__dirname, '..', 'MobiDetailsApp', 'templates', 'base.html');
+  var variantHtmlPath = path.resolve(__dirname, '..', 'MobiDetailsApp', 'templates', 'md', 'variant.html');
+  var mdCssPath = path.resolve(__dirname, '..', 'MobiDetailsApp', 'static', 'styles', 'md.css');
+  var baseHtml = fs.readFileSync(baseHtmlPath, 'utf8');
+  var variantHtml = fs.readFileSync(variantHtmlPath, 'utf8');
+  var mdCss = fs.readFileSync(mdCssPath, 'utf8');
+
+  // Cache-busters ?20261220
+  assert.ok(baseHtml.indexOf("filename='styles/md.css') }}?20261220\"") !== -1, 'base.html must load md.css?20261220');
+  assert.ok(variantHtml.indexOf("filename='javascript/md_variant.js') }}?20261220\"") !== -1, 'variant.html must load md_variant.js?20261220');
+
+  // Zero standalone #spliceai2 section, has_spliceai2, or removed summary table selectors/IDs
+  var forbiddenTokens = [
+    "section_title('spliceai2'",
+    'href="#spliceai2"',
+    'has_spliceai2',
+    'spliceai2_summary_table',
+    'spliceai2_summary_val',
+    'spliceai2_top1d_val',
+    'spliceai2_nomatch'
+  ];
+  for (var f = 0; f < forbiddenTokens.length; f++) {
+    var tok = forbiddenTokens[f];
+    assert.strictEqual(variantHtml.indexOf(tok), -1, 'variant.html must not contain ' + tok);
+    assert.strictEqual(mdCss.indexOf(tok), -1, 'md.css must not contain ' + tok);
+    assert.strictEqual(jsSource.indexOf(tok), -1, 'md_variant.js must not contain ' + tok);
+  }
+
+  // Updated #splicing_table subtitle & multi-bp indel outer guard
+  assert.ok(
+    variantHtml.indexOf("section_subtitle('spliceai_subtitle', 'SpliceAI / AbSplice / SpliceAI2 Max Scores')") !== -1,
+    'variant.html must render SpliceAI / AbSplice / SpliceAI2 Max Scores subtitle'
+  );
+  var guardRe = /\{%\s*if\s+external_data\.positions\.DNAType\s*!=\s*'indel'\s+or\s+\(internal_data\.positions\.insSize\s+is\s+not\s+none\s+and\s+internal_data\.positions\.insSize\s*<\s*2\)\s+or\s+external_data\.splicingPredictions\.spliceai2Summary\s+is\s+not\s+none\s+or\s+internal_data\.noMatch\.spliceai2\s+is\s+not\s+none\s*%\}/;
+  assert.ok(guardRe.test(variantHtml), 'variant.html must include spliceai2Summary/noMatch.spliceai2 in #splicing_table multi-bp indel guard');
+
+  // Verify #spliceai2_summary_tr and #no_spliceai2_tr sit inside #splicing_table and academic gate with defensive thresholds.get
+  var tblStart = variantHtml.indexOf('id="splicing_table"');
+  var tblEnd = variantHtml.indexOf('</table>', tblStart);
+  assert.ok(tblStart !== -1 && tblEnd > tblStart, 'Expected #splicing_table in variant.html');
+  var tblHtml = variantHtml.slice(tblStart, tblEnd);
+  assert.ok(tblHtml.indexOf('id="spliceai2_summary_tr"') !== -1, '#spliceai2_summary_tr must sit inside #splicing_table');
+  assert.ok(tblHtml.indexOf('id="no_spliceai2_tr"') !== -1, '#no_spliceai2_tr must sit inside #splicing_table');
+  assert.ok(tblHtml.indexOf("thresholds.get('spliceai2_min', 0.1)") !== -1, 'SpliceAI2 row must use defensive thresholds.get');
+  var sai2TrPos = tblHtml.indexOf('id="spliceai2_summary_tr"');
+  var acadBeforeSai2 = tblHtml.lastIndexOf("{% if g.user['academic'] or not g.user %}", sai2TrPos);
+  var endIfBetween = tblHtml.slice(acadBeforeSai2, sai2TrPos).split('{% endif %}').length - 1;
+  var ifBetween = tblHtml.slice(acadBeforeSai2, sai2TrPos).split('{% if ').length - 1;
+  assert.ok(acadBeforeSai2 !== -1 && ifBetween > endIfBetween, '#spliceai2_summary_tr must be gated by academic user check');
+
+  // Verify SpliceAI2 blocks sit inside #splicing after #absplice_detailed and before #igv_div / #dbmts
+  var idxSplicing = variantHtml.indexOf("section_title('splicing'");
+  var idxAbspliceDet = variantHtml.indexOf('id="absplice_detailed"');
+  var idxAntiAlert = variantHtml.indexOf('id="spliceai2_antisense_alert"');
+  var idxAltAlert = variantHtml.indexOf('id="spliceai2_alt_tx_alert"');
+  var idxOutcomesTbl = variantHtml.indexOf('id="spliceai2_outcomes_table"');
+  var idxSai2Svg = variantHtml.indexOf('id="sai2_svg"');
+  var idxFullTbl = variantHtml.indexOf('id="spliceai2_full_table"');
+  var idxThresholdsJs = variantHtml.indexOf('var sai2_thresholds =');
+  var idxIgvDiv = variantHtml.indexOf('id="igv_div"');
+  var idxDbmts = variantHtml.indexOf("section_title('dbmts'");
+  assert.ok(idxSplicing !== -1 && idxAbspliceDet > idxSplicing, 'Expected #splicing and #absplice_detailed');
+  assert.ok(idxAntiAlert > idxAbspliceDet, '#spliceai2_antisense_alert must follow #absplice_detailed');
+  assert.ok(idxAltAlert > idxAntiAlert, '#spliceai2_alt_tx_alert must follow #spliceai2_antisense_alert');
+  assert.ok(idxOutcomesTbl > idxAltAlert, '#spliceai2_outcomes_table must follow alerts');
+  assert.ok(idxSai2Svg > idxOutcomesTbl, '#sai2_svg must follow #spliceai2_outcomes_table');
+  assert.ok(idxFullTbl > idxSai2Svg, '#spliceai2_full_table must follow #sai2_svg');
+  assert.ok(idxThresholdsJs > idxFullTbl, 'sai2_thresholds script must follow #spliceai2_full_table');
+  assert.ok(idxIgvDiv > idxThresholdsJs, '#igv_div must follow SpliceAI2 blocks inside #splicing');
+  assert.ok(idxDbmts > idxIgvDiv, '#dbmts section must follow #splicing');
+
+  // Verify CodeQL &#39; escaping (zero \' in spliceai_show and sai2_visual_show onclicks) and updated Show More prose
+  var spliceaiShowLine = variantHtml.match(/id="spliceai_show"[^>]*>/);
+  var sai2ShowLine = variantHtml.match(/id="sai2_visual_show"[^>]*>/);
+  assert.ok(spliceaiShowLine && spliceaiShowLine[0].indexOf("\\'") === -1 && spliceaiShowLine[0].indexOf('&#39;') !== -1);
+  assert.ok(sai2ShowLine && sai2ShowLine[0].indexOf("\\'") === -1 && sai2ShowLine[0].indexOf('&#39;') !== -1);
+  assert.ok(
+    variantHtml.indexOf('<li><strong>Wild-Type (REF)</strong> and <strong>Mutant (ALT)</strong>') !== -1,
+    'Show More prose must reflect Wild-Type (REF) then Mutant (ALT) track order'
+  );
+  assert.ok(
+    variantHtml.indexOf('0.00 (-&Delta;)') !== -1,
+    'Show More prose must document 0.00 (-Delta) on dashed lost junctions'
+  );
+
+  // Verify md_variant.js #splicing_table empty-destroy guard includes #spliceai2_summary_tr and #no_spliceai2_tr
+  var guardStart = jsSource.indexOf('// deal with dbscSNV/spliceai table which can be empty');
+  var guardEnd = jsSource.indexOf('}\n', guardStart);
+  assert.ok(guardStart !== -1 && guardEnd > guardStart, 'Could not locate #splicing_table empty-destroy guard');
+  var guardCode = jsSource.slice(guardStart, guardEnd + 2);
+  assert.ok(guardCode.indexOf("!$('#spliceai2_summary_tr').length") !== -1, 'Guard must check #spliceai2_summary_tr');
+  assert.ok(guardCode.indexOf("!$('#no_spliceai2_tr').length") !== -1, 'Guard must check #no_spliceai2_tr');
+
+  function runEmptyGuard(presentIds) {
+    var hidden = false;
+    var destroyed = false;
+    var jqGuard = function(sel) {
+      if (sel === '#splicing_table') {
+        return {
+          hide: function() { hidden = true; },
+          DataTable: function() { return { destroy: function() { destroyed = true; } }; }
+        };
+      }
+      return { length: presentIds.indexOf(sel) !== -1 ? 1 : 0 };
+    };
+    vm.runInNewContext(guardCode, { $: jqGuard });
+    return { hidden: hidden, destroyed: destroyed };
+  }
+  assert.deepStrictEqual(runEmptyGuard([]), { hidden: true, destroyed: true }, 'Truly empty #splicing_table is destroyed');
+  assert.deepStrictEqual(runEmptyGuard(['#spliceai2_summary_tr']), { hidden: false, destroyed: false }, 'Large indel with only #spliceai2_summary_tr keeps #splicing_table');
+  assert.deepStrictEqual(runEmptyGuard(['#no_spliceai2_tr']), { hidden: false, destroyed: false }, 'Large indel with only #no_spliceai2_tr keeps #splicing_table');
+});
+
+// 20. Track Ordering WT -> MUT -> 1D Sites (ALT) & Derived SAI2_* Named Layout Constants
+runTest('Sashimi orders Wild-Type (REF) -> Mutant (ALT) -> 1D Sites (ALT) using derived monotonic SAI2_* constants', function() {
+  var h = createHarness({ scale: 'genomic' });
+  var c = h.ctx;
+
+  // Derived numeric constant invariants
+  assert.strictEqual(c.SAI2_VB_W, 980);
+  assert.strictEqual(c.SAI2_X_LEFT, 64);
+  assert.strictEqual(c.SAI2_X_RIGHT, 956);
+  assert.strictEqual(c.SAI2_PLOT_W, 892);
+  assert.strictEqual(c.SAI2_HEADER_Y, 14);
+  assert.strictEqual(c.SAI2_CLIP_Y, 18);
+  assert.strictEqual(c.SAI2_VAR_LINE_Y1, 20);
+  assert.strictEqual(c.SAI2_WT_Y_TOP, 34);
+  assert.strictEqual(c.SAI2_WT_LANE_H, 84);
+  assert.strictEqual(c.SAI2_WT_Y_BASE, 118);
+  assert.strictEqual(c.SAI2_TRACK_GAP, 21);
+  assert.strictEqual(c.SAI2_MUT_Y_TOP, 139);
+  assert.strictEqual(c.SAI2_MUT_LANE_H, 88);
+  assert.strictEqual(c.SAI2_MUT_Y_BASE, 227);
+  assert.strictEqual(c.SAI2_EXON_H, 30);
+  assert.strictEqual(c.SAI2_1D_GAP, 23);
+  assert.strictEqual(c.SAI2_1D_HDR_Y, 244);
+  assert.strictEqual(c.SAI2_1D_Y_TOP, 250);
+  assert.strictEqual(c.SAI2_1D_H, 42);
+  assert.strictEqual(c.SAI2_1D_Y_BASE, 292);
+  assert.strictEqual(c.SAI2_VAR_LINE_Y2, 320);
+  assert.strictEqual(c.SAI2_GENE_Y, 322);
+  assert.strictEqual(c.SAI2_GENE_LBL_Y, 343);
+  assert.strictEqual(c.SAI2_SEQ_Y_TOP, 354);
+  assert.strictEqual(c.SAI2_SEQ_MID_Y, 363);
+  assert.strictEqual(c.SAI2_SEQ_TEXT_Y, 366.5);
+  assert.strictEqual(c.SAI2_SEQ_Y_BOT, 372);
+  assert.strictEqual(c.SAI2_SEQ_ALT_Y, 383);
+  assert.strictEqual(c.SAI2_VB_H, 386);
+  assert.strictEqual(c.SAI2_CLIP_H, 368);
+  assert.strictEqual(c.SAI2_EXPORT_WM_Y, 393);
+  assert.strictEqual(c.SAI2_EXPORT_H, 400);
+
+  var orderedConsts = [
+    ['SAI2_HEADER_Y', c.SAI2_HEADER_Y],
+    ['SAI2_CLIP_Y', c.SAI2_CLIP_Y],
+    ['SAI2_VAR_LINE_Y1', c.SAI2_VAR_LINE_Y1],
+    ['SAI2_WT_Y_TOP', c.SAI2_WT_Y_TOP],
+    ['SAI2_WT_Y_BASE', c.SAI2_WT_Y_BASE],
+    ['SAI2_MUT_Y_TOP', c.SAI2_MUT_Y_TOP],
+    ['SAI2_MUT_Y_BASE', c.SAI2_MUT_Y_BASE],
+    ['SAI2_1D_HDR_Y', c.SAI2_1D_HDR_Y],
+    ['SAI2_1D_Y_TOP', c.SAI2_1D_Y_TOP],
+    ['SAI2_1D_Y_BASE', c.SAI2_1D_Y_BASE],
+    ['SAI2_VAR_LINE_Y2', c.SAI2_VAR_LINE_Y2],
+    ['SAI2_GENE_Y', c.SAI2_GENE_Y],
+    ['SAI2_GENE_LBL_Y', c.SAI2_GENE_LBL_Y],
+    ['SAI2_SEQ_Y_TOP', c.SAI2_SEQ_Y_TOP],
+    ['SAI2_SEQ_MID_Y', c.SAI2_SEQ_MID_Y],
+    ['SAI2_SEQ_TEXT_Y', c.SAI2_SEQ_TEXT_Y],
+    ['SAI2_SEQ_Y_BOT', c.SAI2_SEQ_Y_BOT],
+    ['SAI2_SEQ_ALT_Y', c.SAI2_SEQ_ALT_Y],
+    ['SAI2_VB_H', c.SAI2_VB_H],
+    ['SAI2_EXPORT_WM_Y', c.SAI2_EXPORT_WM_Y],
+    ['SAI2_EXPORT_H', c.SAI2_EXPORT_H]
+  ];
+  for (var i = 0; i < orderedConsts.length - 1; i++) {
+    assert.ok(
+      typeof orderedConsts[i][1] === 'number' && orderedConsts[i][1] < orderedConsts[i + 1][1],
+      'Expected monotonic hierarchy: ' + orderedConsts[i][0] + ' (' + orderedConsts[i][1] + ') < ' + orderedConsts[i + 1][0] + ' (' + orderedConsts[i + 1][1] + ')'
+    );
+  }
+
+  var data = {
+    chrom: 'chr7', pos: 450, ref: 'G', alt: 'A', strand: '+', cName: 'c.1527+1G>A',
+    autoRegion: [50, 950], fullRegion: [50, 950],
+    exons: [
+      { num: 1, start: 100, end: 200, cds: true },
+      { num: 2, start: 400, end: 500, cds: true, skippedBy: ['o1'], altScale: 0.40 },
+      { num: 3, start: 750, end: 850, cds: true }
+    ],
+    outcomes: [{ id: 'o1', feat: 'Exon 2 skipping:', optLabel: 'Exon 2 skipping', jDelta: '+0.76', sDelta: '-0.85', jSub: '', desc: 'skip' }],
+    altJxns: [{ d: 201, a: 749, score: 0.76, ref: 0.00, delta: 0.76, oid: 'o1', col: '#c53030', tPref: 0.50, desc: 'Skip' }],
+    refJxns: [{ d: 201, a: 399, score: 0.82, oid: '', tPref: 0.50, desc: 'WT Ex1->Ex2' }],
+    sites1D: [{ pos: 501, type: 'don', ref: 0.85, alt: 0.00, delta: -0.85, oids: ['o1'] }]
+  };
+  c.init_spliceai2_visual(data);
+  assert.strictEqual(h.elements.sai2_svg.getAttribute('viewBox'), '0 0 980 386');
+  var svg = h.elements.sai2_svg.innerHTML;
+
+  // Verify DOM order AND exact Y coordinates of track headers
+  var wtHdr = '<text x="64" y="29" font-family="Arial,sans-serif" font-size="10" font-weight="700" fill="#718096">Wild-Type (REF)</text>';
+  var scaleHdr = '<text x="956" y="29" text-anchor="end" font-family="Arial,sans-serif" font-size="9" fill="#64748b">Predicted junction usage (0-1)</text>';
+  var mutHdr = '<text x="64" y="134" font-family="Arial,sans-serif" font-size="10" font-weight="700" fill="#2b6cb0">Mutant (ALT)</text>';
+  var s1dHdr = '<text x="64" y="244" font-family="Arial,sans-serif" font-size="10" font-weight="700" fill="#333333">1D Sites (ALT)</text>';
+
+  var iWt = svg.indexOf(wtHdr);
+  var iScale = svg.indexOf(scaleHdr);
+  var iMut = svg.indexOf(mutHdr);
+  var i1d = svg.indexOf(s1dHdr);
+  assert.ok(iWt !== -1, 'Wild-Type (REF) header rendered at y=29');
+  assert.ok(iScale > iWt, 'Top-right Predicted junction usage (0-1) rendered on Row 1 at y=29');
+  assert.ok(iMut > iScale, 'Mutant (ALT) header rendered second at y=134');
+  assert.ok(i1d > iMut, '1D Sites (ALT) header rendered third at y=244');
+  assert.strictEqual(svg.split('Predicted junction usage (0-1)').length - 1, 1, 'Scale cue emitted exactly once on Row 1');
+
+  // Verify horizontal track baselines at 118 (WT), 227 (MUT), and 292 (1D)
+  assert.ok(svg.indexOf('<line x1="64" y1="118" x2="956" y2="118"') !== -1, 'WT baseline at y=118');
+  assert.ok(svg.indexOf('<line x1="64" y1="227" x2="956" y2="227"') !== -1, 'MUT baseline at y=227');
+  assert.ok(svg.indexOf('<line x1="64" y1="292" x2="956" y2="292"') !== -1, '1D baseline at y=292');
+
+  // Verify canonical exon top Ys: WT full height -> 118 - 30 = 88.00; MUT unskipped -> 227 - 30 = 197.00; MUT skipped (altScale=0.40) -> 227 - 12 = 215.00
+  assert.ok(svg.indexOf('class="sai2-canon-exon sai2-interactive" x="') !== -1);
+  assert.ok(/<rect class="sai2-canon-exon sai2-interactive" x="[^"]+" y="88\.00" width="[^"]+" height="30\.00" fill="#718096"/.test(svg), 'WT canonical exons sit at y=88.00 (118 - 30)');
+  assert.ok(/<rect class="sai2-canon-exon sai2-interactive" x="[^"]+" y="197\.00" width="[^"]+" height="30\.00" fill="#2b6cb0"/.test(svg), 'MUT full canonical exons sit at y=197.00 (227 - 30)');
+  assert.ok(/<rect class="sai2-canon-exon sai2-interactive" x="[^"]+" y="215\.00" width="[^"]+" height="12\.00" fill="#2b6cb0"/.test(svg), 'MUT skipped Exon 2 (altScale=0.40) sits at y=215.00 (227 - 12)');
+});
+
+// 21. Unified Mutant final (delta) Arc Pills (build_sai2_arc_pill) & Full 6-Arc c.1527+1G>A Non-Overlap Regression
+runTest('build_sai2_arc_pill formats unified final (delta) Mutant pills and places all 6 c.1527+1G>A pills without overlap', function() {
+  var h = createHarness({ scale: 'compressed' });
+  var c = h.ctx;
+  assert.strictEqual(typeof c.build_sai2_arc_pill, 'function', 'Expected build_sai2_arc_pill helper');
+  assert.strictEqual(typeof c.sai2_pill_metrics, 'function', 'Expected sai2_pill_metrics helper');
+  assert.strictEqual(typeof c.sai2_format_signed_delta, 'function', 'Expected sai2_format_signed_delta helper');
+
+  // 1. Complete-loss dashed arc: 0.00 (-0.85)
+  var pLost = c.build_sai2_arc_pill(0.00, -0.85, true, true, '#64748b', 150);
+  assert.ok(pLost);
+  assert.strictEqual(pLost.rectW, 70);
+  assert.strictEqual(pLost.halfW, 36);
+  assert.strictEqual(pLost.pillBg, '#f8fafc');
+  assert.strictEqual(pLost.col, '#475569');
+  assert.ok(pLost.borderAttr.indexOf('stroke="#64748b"') !== -1);
+  assert.strictEqual(pLost.pillHtml, '0.00 (-0.85)');
+
+  // 2. Gained zero-WT 0.76 (+0.76) & basal-WT 0.44 (+0.38)
+  var pGain0 = c.build_sai2_arc_pill(0.76, 0.76, true, false, '#c53030', 150);
+  assert.strictEqual(pGain0.rectW, 70);
+  assert.strictEqual(pGain0.pillBg, '#ffffff');
+  assert.strictEqual(pGain0.borderAttr, '');
+  assert.strictEqual(pGain0.pillHtml, '<tspan fill="#c53030">0.76</tspan><tspan fill="#475569"> (+0.76)</tspan>');
+
+  var pGainBasal = c.build_sai2_arc_pill(0.44, 0.38, true, false, '#0f766e', 150);
+  assert.strictEqual(pGainBasal.rectW, 70);
+  assert.strictEqual(pGainBasal.pillHtml, '<tspan fill="#0f766e">0.44</tspan><tspan fill="#475569"> (+0.38)</tspan>');
+
+  // 3. Partial-loss 0.07 (-0.75) & sub-threshold canonical drop 0.78 (-0.07)
+  var pPartial = c.build_sai2_arc_pill(0.07, -0.75, true, false, '#2b6cb0', 150);
+  assert.strictEqual(pPartial.rectW, 70);
+  assert.strictEqual(pPartial.pillHtml, '<tspan fill="#2b6cb0">0.07</tspan><tspan fill="#475569"> (-0.75)</tspan>');
+
+  var pSubDrop = c.build_sai2_arc_pill(0.78, -0.07, true, false, '#2b6cb0', 150);
+  assert.strictEqual(pSubDrop.rectW, 70);
+  assert.strictEqual(pSubDrop.pillHtml, '<tspan fill="#2b6cb0">0.78</tspan><tspan fill="#475569"> (-0.07)</tspan>');
+
+  // 4. Narrow-span < 84 px fallback to final (rectW === 24), exact 84 px dual boundary, and ultra-narrow < 36 px -> null
+  var pNarrowLost = c.build_sai2_arc_pill(0.00, -0.85, true, true, '#64748b', 60);
+  assert.strictEqual(pNarrowLost.pillHtml, '0.00');
+  assert.strictEqual(pNarrowLost.rectW, 24);
+  assert.strictEqual(pNarrowLost.pillBg, '#f8fafc');
+  assert.ok(pNarrowLost.borderAttr.indexOf('stroke="#64748b"') !== -1);
+
+  var pNarrowPartial = c.build_sai2_arc_pill(0.07, -0.75, true, false, '#2b6cb0', 83);
+  assert.strictEqual(pNarrowPartial.pillHtml, '0.07');
+  assert.strictEqual(pNarrowPartial.rectW, 24);
+
+  var pExact84 = c.build_sai2_arc_pill(0.76, 0.76, true, false, '#c53030', 84);
+  assert.strictEqual(pExact84.rectW, 70);
+  assert.ok(pExact84.pillHtml.indexOf('(+0.76)') !== -1);
+
+  assert.strictEqual(c.build_sai2_arc_pill(0.76, 0.76, true, false, '#c53030', 35), null);
+  assert.strictEqual(c.build_sai2_arc_pill(0.00, -0.85, true, true, '#64748b', 20), null);
+
+  // 5. Missing-delta + missing-ref fallback & rounded-zero guard (never -0.00)
+  var pNoDeltaNoRef = c.build_sai2_arc_pill(0.00, null, true, true, '#64748b', 150);
+  assert.strictEqual(pNoDeltaNoRef.pillHtml, '0.00');
+  assert.strictEqual(pNoDeltaNoRef.rectW, 24);
+  assert.strictEqual(pNoDeltaNoRef.pillBg, '#f8fafc');
+
+  assert.strictEqual(c.sai2_format_signed_delta(-0.001), '0.00', 'Must never format -0.00');
+  assert.strictEqual(c.sai2_format_signed_delta(-0.004), '0.00', 'Must never format -0.00');
+  assert.strictEqual(c.sai2_format_signed_delta(0.004), '0.00');
+  var pTinyNegSolid = c.build_sai2_arc_pill(0.50, -0.001, true, false, '#2b6cb0', 150);
+  assert.strictEqual(pTinyNegSolid.pillHtml, '0.50');
+  var pTinyNegLost = c.build_sai2_arc_pill(0.00, -0.001, true, true, '#64748b', 150);
+  assert.strictEqual(pTinyNegLost.pillHtml, '0.00 (0.00)');
+
+  // 6. Wild-Type (is_alt = false) always renders plain final score and enforces 44 px minimum chord
+  var pWt = c.build_sai2_arc_pill(0.85, -0.85, false, false, '#718096', 150);
+  assert.strictEqual(pWt.pillHtml, '0.85');
+  assert.strictEqual(pWt.rectW, 24);
+  assert.strictEqual(c.build_sai2_arc_pill(0.85, null, false, false, '#718096', 40), null);
+
+  // 7. Full 6-arc MET c.1527+1G>A render check (minus-strand test variant to verify strand toggle + click-to-filter + export too)
+  var met1527 = {
+    chrom: 'chr7', pos: 116739949, ref: 'G', alt: 'A', strand: '-', cName: 'c.1527+1G>A',
+    coreRegion: [116735000, 116750000],
+    autoRegion: [116734000, 116751000],
+    fullRegion: [116734000, 116751000],
+    minDelta: 0.10,
+    exons: [
+      { num: 6, start: 116735000, end: 116735180, cds: true },
+      { num: 5, start: 116739790, end: 116739948, cds: true, skippedBy: ['o1', 'o2'], altScale: 0.01 },
+      { num: 4, start: 116744800, end: 116744960, cds: true, skippedBy: ['o2'], altScale: 0.55 },
+      { num: 3, start: 116749800, end: 116749980, cds: true }
+    ],
+    outcomes: [
+      { id: 'o1', feat: 'Exon 5 skipping:', optLabel: 'Exon 5 skipping', jDelta: '+0.76', sDelta: '-0.85', jSub: '', desc: 'skip5' },
+      { id: 'o2', feat: 'Exons 4-5 skipping:', optLabel: 'Exons 4-5 skipping', jDelta: '+0.38', sDelta: '-0.85', jSub: '', desc: 'skip45' },
+      { id: 'o3', feat: 'Alt cryptic junction:', optLabel: 'Alt junction', jDelta: '+0.14', sDelta: '-', jSub: '', desc: 'alt' },
+      { id: 'l1', feat: 'Canonical loss (Exon 5->Exon 6):', optLabel: 'Ex5->Ex6 loss', jDelta: '-0.85', sDelta: '-0.85', jSub: '', desc: 'lost' },
+      { id: 'l2', feat: 'Canonical loss (Exon 4->Exon 5):', optLabel: 'Ex4->Ex5 partial', jDelta: '-0.75', sDelta: '-', jSub: '', desc: 'part1' },
+      { id: 'l3', feat: 'Canonical loss (Exon 3->Exon 4):', optLabel: 'Ex3->Ex4 partial', jDelta: '-0.14', sDelta: '-', jSub: '', desc: 'part2' }
+    ],
+    altJxns: [
+      { d: 116744799, a: 116735181, score: 0.76, ref: 0.00, delta: 0.76, oid: 'o1', col: '#c53030', tPref: 0.50, desc: 'Exon 5 skipping' },
+      { d: 116749799, a: 116735181, score: 0.44, ref: 0.06, delta: 0.38, oid: 'o2', col: '#0f766e', tPref: 0.50, desc: 'Exons 4-5 skipping' },
+      { d: 116749799, a: 116739949, score: 0.14, ref: 0.00, delta: 0.14, oid: 'o3', col: '#0f766e', tPref: 0.36, desc: 'Alt gain' },
+      { d: 116744799, a: 116739949, score: 0.07, ref: 0.82, delta: -0.75, oid: 'l2', col: '#2b6cb0', tPref: 0.65, desc: 'Canonical Ex4->Ex5' },
+      { d: 116739789, a: 116735181, score: 0.00, ref: 0.85, delta: -0.85, oid: 'l1', col: '#94a3b8', lostGhost: true, tPref: 0.65, desc: 'Canonical Ex5->Ex6' },
+      { d: 116749799, a: 116744961, score: 0.66, ref: 0.80, delta: -0.14, oid: 'l3', col: '#2b6cb0', tPref: 0.65, desc: 'Canonical Ex3->Ex4' }
+    ],
+    refJxns: [
+      { d: 116744799, a: 116739949, score: 0.82, oid: 'l2', tPref: 0.65, desc: 'WT Ex4->Ex5' },
+      { d: 116739789, a: 116735181, score: 0.85, oid: 'l1', tPref: 0.65, desc: 'WT Ex5->Ex6' },
+      { d: 116749799, a: 116744961, score: 0.80, oid: 'l3', tPref: 0.65, desc: 'WT Ex3->Ex4' },
+      { d: 116749799, a: 116735181, score: 0.06, oid: 'o2', tPref: 0.50, desc: 'WT basal skip' }
+    ],
+    sites1D: [
+      { pos: 116739789, type: 'don', ref: 0.85, alt: 0.00, delta: -0.85, oids: ['l1', 'o1'] }
+    ]
+  };
+  c.init_spliceai2_visual(met1527);
+  var svg = h.elements.sai2_svg.innerHTML;
+
+  // Verify all 6 Mutant pills and all 4 WT pills appear with rx="0" and zero pairwise overlap
+  assert.ok(svg.indexOf('<tspan fill="#c53030">0.76</tspan><tspan fill="#475569"> (+0.76)</tspan>') !== -1);
+  assert.ok(svg.indexOf('<tspan fill="#0f766e">0.44</tspan><tspan fill="#475569"> (+0.38)</tspan>') !== -1);
+  assert.ok(svg.indexOf('<tspan fill="#0f766e">0.14</tspan><tspan fill="#475569"> (+0.14)</tspan>') !== -1);
+  assert.ok(svg.indexOf('<tspan fill="#2b6cb0">0.07</tspan><tspan fill="#475569"> (-0.75)</tspan>') !== -1);
+  assert.ok(svg.indexOf('fill="#475569">0.00 (-0.85)</text>') !== -1);
+  assert.ok(svg.indexOf('<tspan fill="#2b6cb0">0.66</tspan><tspan fill="#475569"> (-0.14)</tspan>') !== -1);
+  assert.ok(svg.indexOf('fill="#718096">0.82</text>') !== -1);
+  assert.ok(svg.indexOf('fill="#718096">0.85</text>') !== -1);
+  assert.ok(svg.indexOf('fill="#718096">0.80</text>') !== -1);
+  assert.ok(svg.indexOf('fill="#718096">0.06</text>') !== -1);
+
+  var rectRe = /<rect x="([0-9.-]+)" y="([0-9.-]+)" width="([0-9.-]+)" height="12" rx="0" fill="#(?:ffffff|f8fafc)"/g;
+  var boxes = [];
+  var rm;
+  while ((rm = rectRe.exec(svg)) !== null) {
+    var rx = parseFloat(rm[1]);
+    var ry = parseFloat(rm[2]);
+    var rw = parseFloat(rm[3]);
+    boxes.push({ x1: rx, y1: ry, x2: rx + rw, y2: ry + 12 });
+  }
+  assert.strictEqual(boxes.length, 10, 'Expected all 6 Mutant + 4 WT pills placed simultaneously');
+  for (var a = 0; a < boxes.length; a++) {
+    for (var b = a + 1; b < boxes.length; b++) {
+      var overlapX = boxes[a].x1 < boxes[b].x2 && boxes[a].x2 > boxes[b].x1;
+      var overlapY = boxes[a].y1 < boxes[b].y2 && boxes[a].y2 > boxes[b].y1;
+      assert.strictEqual(overlapX && overlapY, false, 'Pill boxes ' + a + ' and ' + b + ' must not overlap');
+    }
+  }
+
+  // Verify click-to-filter, strand flip, and download_spliceai2_svg preserve all 6 Mutant pills
+  c.set_sai2_filter_oid('l1');
+  assert.strictEqual(c.sai2_state.filter_oid, 'l1');
+  c.toggle_spliceai2_strand();
+  assert.strictEqual(c.sai2_state.strand_mode, 'genomic');
+  assert.ok(h.elements.sai2_svg.innerHTML.indexOf('fill="#475569">0.00 (-0.85)</text>') !== -1);
+  c.download_spliceai2_svg();
+  var expNode = h.getLastExportedSvg();
+  assert.ok(expNode && expNode.innerHTML.indexOf('fill="#475569">0.00 (-0.85)</text>') !== -1);
+});
+
+// 22. PDF Export (get_spliceai2_pdf_svg, build_spliceai2_export_svg, #ExportPdf ordering, & real pdfMake 0.2.5 execution)
+runTest('get_spliceai2_pdf_svg, #ExportPdf consolidation, and real pdfMake 0.2.5 render valid %PDF- with zero warnings', function(done) {
+  var h = createHarness({ scale: 'compressed' });
+  var c = h.ctx;
+  assert.strictEqual(typeof c.build_spliceai2_export_svg, 'function', 'Expected build_spliceai2_export_svg');
+  assert.strictEqual(typeof c.get_spliceai2_pdf_svg, 'function', 'Expected get_spliceai2_pdf_svg');
+  assert.strictEqual(typeof c.sanitize_sai2_pdf_svg_markup, 'function', 'Expected sanitize_sai2_pdf_svg_markup');
+  assert.strictEqual(typeof c.sanitize_sai2_pdf_dom_node, 'function', 'Expected sanitize_sai2_pdf_dom_node');
+
+  // Null returns when sai2_state is uninitialized, #sai2_svg is empty, or #sai2_svg is absent
+  assert.strictEqual(c.get_spliceai2_pdf_svg(), null, 'Returns null before init_spliceai2_visual');
+
+  var pdfData = {
+    chrom: 'chr7', pos: 299, ref: 'C', alt: 'T', strand: '-',
+    cName: 'c.1527+1_1527+45delinsACGTACGTACGTACGTACGTACGTACGTACGTACGT',
+    coreRegion: [100, 750],
+    autoRegion: [80, 780],
+    fullRegion: [80, 780],
+    minDelta: 0.10,
+    exons: [
+      { num: 3, start: 100, end: 190, cds: true },
+      { num: 'PE', start: 230, end: 260, bp: 31, cds: false, pseudo: true, oid: 'o2', col: '#0f766e', wt: 0.00, alt: 0.44 },
+      {
+        num: 2, start: 300, end: 400, cds: true, skippedBy: ['o1'], altScale: 0.05,
+        exts: [{ start: 285, end: 299, oid: 'o2', bp: 15, score: 0.44 }],
+        truncs: [{ start: 300, end: 325, oid: 'o1', bp: -26 }]
+      },
+      { num: 1, start: 650, end: 750, cds: true }
+    ],
+    outcomes: [
+      { id: 'o1', feat: 'Exon 2 skipping:', optLabel: 'Exon 2 skipping', jDelta: '+0.76', sDelta: '-0.85', jSub: '', desc: 'skip' },
+      { id: 'o2', feat: 'Cryptic exon:', optLabel: 'Cryptic exon', jDelta: '+0.44', sDelta: '+0.44', jSub: '', desc: 'pe' },
+      { id: 'l1', feat: 'Canonical loss:', optLabel: 'Ex1->Ex2 loss', jDelta: '-0.85', sDelta: '-0.85', jSub: '', desc: 'lost' }
+    ],
+    altJxns: [
+      { d: 649, a: 191, score: 0.76, ref: 0.00, delta: 0.76, oid: 'o1', col: '#c53030', tPref: 0.50, desc: 'Exon 2 skipping' },
+      { d: 649, a: 284, score: 0.44, ref: 0.06, delta: 0.38, oid: 'o2', col: '#0f766e', tPref: 0.50, desc: 'Cryptic ext' },
+      { d: 649, a: 401, score: 0.07, ref: 0.82, delta: -0.75, oid: 'l2', col: '#2b6cb0', tPref: 0.65, desc: 'Partial loss' },
+      { d: 299, a: 191, score: 0.00, ref: 0.85, delta: -0.85, oid: 'l1', col: '#94a3b8', lostGhost: true, tPref: 0.65, desc: 'Lost junction' },
+      { d: 191, a: 110, score: null, oid: '', unmeasured: true, desc: 'Annotated RefSeq junction' }
+    ],
+    refJxns: [
+      { d: 299, a: 191, score: 0.85, oid: 'l1', tPref: 0.65, desc: 'WT Ex2->Ex3' },
+      { d: 649, a: 401, score: 0.82, oid: 'l2', tPref: 0.65, desc: 'WT Ex1->Ex2' }
+    ],
+    sites1D: [
+      { pos: 299, type: 'don', ref: 0.85, alt: 0.00, delta: -0.85, oids: ['l1', 'o1'] },
+      { pos: 284, type: 'acc', ref: 0.02, alt: 0.46, delta: 0.44, oids: ['o2'] },
+      { pos: 649, type: 'don', unmeasured: true, exon: 1, oids: [] }
+    ]
+  };
+  c.init_spliceai2_visual(pdfData);
+
+  // Activate filter o1 + simulate transient hover on o2
+  c.set_sai2_filter_oid('o1');
+  c.sai2_state.hover_oid = 'o2';
+  h.elements.sai2_hover_tip.style.display = 'block';
+  var liveBefore = h.elements.sai2_svg.innerHTML;
+  assert.ok(liveBefore.indexOf('<title>') !== -1, 'Live SVG contains <title> for >36-char cName');
+  assert.ok(liveBefore.indexOf('\u2192') !== -1, 'Live SVG contains Unicode right arrow');
+
+  var pdfSvgOverview = c.get_spliceai2_pdf_svg();
+  assert.ok(pdfSvgOverview && pdfSvgOverview.indexOf('<svg ') === 0, 'PDF SVG starts directly with <svg');
+  assert.strictEqual(pdfSvgOverview.indexOf('<?xml'), -1, 'PDF SVG omits XML prolog');
+  assert.ok(pdfSvgOverview.indexOf('xmlns="http://www.w3.org/2000/svg"') !== -1);
+  assert.ok(pdfSvgOverview.indexOf('viewBox="0 0 980 386"') !== -1, 'PDF SVG uses 980x386 viewBox');
+  assert.ok(pdfSvgOverview.indexOf('width="980"') !== -1 && pdfSvgOverview.indexOf('height="386"') !== -1);
+  assert.ok(pdfSvgOverview.indexOf('<rect x="0" y="0" width="980" height="386" fill="#ffffff"') !== -1, 'PDF SVG prepends white 980x386 background');
+  assert.strictEqual(pdfSvgOverview.indexOf('MobiDetails - SpliceAI2 Visual'), -1, 'PDF SVG omits standalone watermark');
+  assert.strictEqual(pdfSvgOverview.indexOf('<title>'), -1, 'PDF SVG strips <title> nodes');
+  assert.strictEqual(pdfSvgOverview.indexOf('\u2192'), -1, 'PDF SVG normalizes Unicode arrow for Roboto vfs_fonts');
+  assert.strictEqual(pdfSvgOverview.indexOf('\u25b2'), -1, 'PDF SVG normalizes Unicode triangle for Roboto vfs_fonts');
+  assert.ok(pdfSvgOverview.indexOf('5&#39; -&gt; 3&#39;') !== -1, 'PDF SVG renders ASCII arrow in minus-strand header');
+  assert.strictEqual(c.sai2_state.hover_oid, null, 'get_spliceai2_pdf_svg clears transient hover via clear_sai2_hover()');
+  assert.strictEqual(c.sai2_state.filter_oid, 'o1', 'get_spliceai2_pdf_svg preserves active filter_oid');
+  assert.strictEqual(h.elements.sai2_hover_tip.style.display, 'none', 'Hover tooltip hidden');
+  assert.strictEqual(h.elements.sai2_svg.innerHTML, liveBefore, 'Live #sai2_svg.innerHTML remains completely unmutated');
+
+  // Compare against standalone download_spliceai2_svg()
+  var standaloneSvg = c.build_spliceai2_export_svg({ forPdf: false });
+  assert.ok(standaloneSvg.indexOf('<?xml version="1.0" encoding="UTF-8"?>\n<svg ') === 0);
+  assert.ok(standaloneSvg.indexOf('viewBox="0 0 980 400"') !== -1 && standaloneSvg.indexOf('height="400"') !== -1);
+  assert.ok(standaloneSvg.indexOf('MobiDetails - SpliceAI2 Visual') !== -1);
+  assert.ok(standaloneSvg.indexOf('<title>') !== -1 && standaloneSvg.indexOf('\u2192') !== -1, 'Standalone .svg keeps <title> and Unicode arrow');
+
+  // Zoom to +/- 45 bp with cached GRCh38 sequence so ACGT bases + \u25b2 (^ALT) SNV indicator render
+  c.sai2_state.seq_cache[0] = { start: 1, end: 500, seq: makeChunkSeq(1, 500, { 298: 'A', 299: 'C' }) };
+  c.zoom_spliceai2_base();
+  var liveZoomed = h.elements.sai2_svg.innerHTML;
+  assert.ok(liveZoomed.indexOf('\u25b2A') !== -1, 'Live zoomed SVG contains Unicode triangle ALT marker');
+  var pdfSvgZoomed = c.get_spliceai2_pdf_svg();
+  assert.strictEqual(pdfSvgZoomed.indexOf('\u25b2'), -1, 'Zoomed PDF SVG replaces Unicode triangle');
+  assert.strictEqual(pdfSvgZoomed.indexOf('\u2192'), -1, 'Zoomed PDF SVG replaces Unicode arrow in 5->3 strip label');
+  assert.ok(pdfSvgZoomed.indexOf('>^A</text>') !== -1, 'Zoomed PDF SVG emits ^A ALT marker');
+  assert.strictEqual(h.elements.sai2_svg.innerHTML, liveZoomed, 'Live zoomed #sai2_svg.innerHTML unmutated');
+
+  // Direct DOM-tree sanitize_sai2_pdf_dom_node test (simulating real browser XMLSerializer with DOM childNodes)
+  var titleRemoved = false;
+  var textNodeArrow = { nodeType: 3, nodeValue: "5' \u2192 3' & \u25b2A", childNodes: [] };
+  var fakeTitle = { tagName: 'title', parentNode: null };
+  var fakeRoot = {
+    nodeType: 1,
+    childNodes: [fakeTitle, { nodeType: 1, childNodes: [textNodeArrow] }],
+    removeChild: function(ch) { if (ch === fakeTitle) { titleRemoved = true; } },
+    querySelectorAll: function(sel) { return sel === 'title' ? [fakeTitle] : []; }
+  };
+  fakeTitle.parentNode = fakeRoot;
+  c.sanitize_sai2_pdf_dom_node(fakeRoot);
+  assert.strictEqual(titleRemoved, true, 'sanitize_sai2_pdf_dom_node removes <title> DOM elements');
+  assert.strictEqual(textNodeArrow.nodeValue, "5' -> 3' & ^A", 'sanitize_sai2_pdf_dom_node normalizes text node values');
+
+  // Empty / missing #sai2_svg returns null
+  var savedHtml = h.elements.sai2_svg.innerHTML;
+  h.elements.sai2_svg.innerHTML = '   ';
+  assert.strictEqual(c.get_spliceai2_pdf_svg(), null, 'Empty #sai2_svg returns null');
+  var savedSvgEl = h.elements.sai2_svg;
+  delete h.elements.sai2_svg;
+  assert.strictEqual(c.get_spliceai2_pdf_svg(), null, 'Absent #sai2_svg returns null');
+  h.elements.sai2_svg = savedSvgEl;
+  h.elements.sai2_svg.innerHTML = savedHtml;
+
+  // Verify strict ES5 on our #ExportPdf splicing block and execute the actual #ExportPdf click handler from md_variant.js
+  var exportClickIdx = jsSource.indexOf("$('#ExportPdf').on(\"click\"");
+  var exportEndIdx = jsSource.indexOf('\n  if (typeof sai2_visual_data', exportClickIdx);
+  assert.ok(exportClickIdx !== -1 && exportEndIdx > exportClickIdx, 'Could not locate #ExportPdf handler in md_variant.js');
+  var splicingPdfStart = jsSource.indexOf("if ($.fn.DataTable.isDataTable('#splicing_table'))", exportClickIdx);
+  var missensePdfStart = jsSource.indexOf("if ($('#missense_table').length)", splicingPdfStart);
+  assert.ok(splicingPdfStart !== -1 && missensePdfStart > splicingPdfStart);
+  var sai2ExportSlice = jsSource.slice(splicingPdfStart, missensePdfStart);
+  assert.strictEqual(/\b(let|const)\s+[A-Za-z_$]/.test(sai2ExportSlice), false, 'ES6 let/const forbidden in #ExportPdf splicing slice');
+  assert.strictEqual(/=>/.test(sai2ExportSlice), false, 'ES6 arrow forbidden in #ExportPdf splicing slice');
+  assert.strictEqual(/`/.test(sai2ExportSlice), false, 'ES6 template literals forbidden in #ExportPdf splicing slice');
+  assert.strictEqual(sai2ExportSlice.indexOf('SpliceAI2 predictions'), -1, 'Standalone SpliceAI2 predictions title must be removed from #ExportPdf');
+  assert.strictEqual(sai2ExportSlice.indexOf('SpliceAI2 summary'), -1, 'Standalone SpliceAI2 summary table must be removed from #ExportPdf');
+
+  var fnConvertStart = jsSource.indexOf('function convert_dt(');
+  var exportBundleSrc = jsSource.slice(fnConvertStart, exportEndIdx) + '\n' + sai2Code;
+
+  function runActualExportPdf(hasSashimi, hasAbspliceBar, hasIgv) {
+    var clickHandler = null;
+    var capturedDoc = null;
+    var downloadedName = null;
+    var dtTables = {
+      '#nomenclature_table': {
+        header: ['Feature', 'Value'],
+        body: [['HGVS', 'NM_000245.4:c.1527+1G>A']]
+      },
+      '#splicing_table': {
+        header: ['Features', 'Values', 'Descriptions'],
+        body: [
+          ['spliceAI DL:', '0.89 (1)', 'Donor Loss'],
+          ['AbSplice Max Score:', '0.36 (Adipose)', 'AbSplice max'],
+          ['spliceAI2 Summary Score:', hasSashimi ? '0.85 (DL, +0)' : '0.00', 'Max 1D delta']
+        ]
+      },
+      '#spliceai2_outcomes_table': {
+        header: ['Predicted outcome', 'Predicted consequence', '2D Junction \u0394', '1D Site \u0394'],
+        body: [
+          ['Exon 2 skipping:', '-101 bp deletion (frameshift if coding)\nchr7:191->649', '+0.76 (from 0.00 to 0.76)', '-0.85 (DL, 0 bp)']
+        ]
+      },
+      '#spliceai2_full_table': {
+        header: ['Effect category', 'Rank 1 (strongest)', 'Rank 2', 'Rank 3'],
+        body: [
+          ['spliceAI2 Junction Gain:', '+0.76 (from 0.00 to 0.76)', '+0.38 (from 0.06 to 0.44)', '-'],
+          ['spliceAI2 Junction Loss:', '-0.85 (from 0.85 to 0.00)', '-0.75 (from 0.82 to 0.07)', '-']
+        ]
+      }
+    };
+    if (!hasSashimi) {
+      delete dtTables['#spliceai2_outcomes_table'];
+      delete dtTables['#spliceai2_full_table'];
+    }
+
+    var png1x1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
+    var svgMockEl = {
+      id: 'sai2_svg',
+      innerHTML: hasSashimi ? pdfSvgOverview.replace(/^<svg[^>]*><rect[^>]*\/>/, '').replace(/<\/svg>$/, '') : '',
+      children: [],
+      firstChild: null,
+      attributes: {},
+      classList: { add: function() {}, remove: function() {} },
+      setAttribute: function(k, v) { this.attributes[k] = String(v); },
+      removeAttribute: function(k) { delete this.attributes[k]; },
+      insertBefore: function(ch) { this.children.unshift(ch); this.firstChild = ch; },
+      appendChild: function(ch) { this.children.push(ch); },
+      cloneNode: function() {
+        var cp = Object.assign({}, svgMockEl, { attributes: {}, children: [] });
+        return cp;
+      }
+    };
+
+    function jqExport(sel) {
+      if (sel === '#ExportPdf') {
+        return { on: function(ev, fn) { if (ev === 'click') { clickHandler = fn; } } };
+      }
+      if (sel === '#hgvs_nm_nom') {
+        return { length: 1, text: function() { return 'NM_000245.4_c.1527+1G_A'; } };
+      }
+      if (sel === '#segment_drawing') {
+        return { length: 1 };
+      }
+      if (sel === '#absplice_bar') {
+        return { length: hasAbspliceBar ? 1 : 0, width: function() { return hasAbspliceBar ? 500 : 0; } };
+      }
+      if (sel === '#igv_div') {
+        return { length: hasIgv ? 1 : 0 };
+      }
+      if (typeof sel === 'string' && dtTables[sel]) {
+        return {
+          length: 1,
+          DataTable: function() {
+            return {
+              buttons: {
+                exportInfo: function() { return { title: 'NM_000245.4:c.1527+1G>A', messageTop: '', messageBottom: '' }; },
+                exportData: function() {
+                  return { header: dtTables[sel].header.slice(), body: dtTables[sel].body.map(function(r) { return r.slice(); }) };
+                }
+              }
+            };
+          }
+        };
+      }
+      return {
+        length: 0,
+        width: function() { return 0; },
+        text: function() { return ''; },
+        find: function() { return []; }
+      };
+    }
+    jqExport.fn = {
+      DataTable: {
+        isDataTable: function(sel) { return Boolean(dtTables[sel]); }
+      }
+    };
+    jqExport.extend = function() {
+      var target = arguments[1] || {};
+      for (var i = 2; i < arguments.length; i++) {
+        var src = arguments[i] || {};
+        Object.keys(src).forEach(function(k) { target[k] = src[k]; });
+      }
+      return target;
+    };
+    jqExport.map = function(arr, fn) {
+      var out = [];
+      for (var i = 0; i < arr.length; i++) {
+        var v = fn(arr[i], i);
+        if (v !== null && v !== undefined) { out.push(v); }
+      }
+      return out;
+    };
+
+    var exportSandbox = {
+      $: jqExport,
+      Math: Math,
+      Date: Date,
+      String: String,
+      Number: Number,
+      Boolean: Boolean,
+      Array: Array,
+      Object: Object,
+      RegExp: RegExp,
+      parseFloat: parseFloat,
+      isNaN: isNaN,
+      console: { log: function() {}, warn: console.warn },
+      igv: {
+        browser: hasIgv ? {
+          toSVG: function() {
+            return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 80" width="500" height="80"><rect x="0" y="0" width="500" height="80" fill="#ffffff"/></svg>';
+          }
+        } : null
+      },
+      document: {
+        getElementById: function(id) {
+          if (id === 'sai2_svg') { return hasSashimi ? svgMockEl : null; }
+          return null;
+        },
+        querySelector: function() {
+          return { toDataURL: function() { return png1x1; } };
+        },
+        querySelectorAll: function() { return []; },
+        createElementNS: function() {
+          return { attributes: {}, setAttribute: function(k, v) { this.attributes[k] = String(v); } };
+        }
+      },
+      pdfMake: {
+        createPdf: function(docObj) {
+          capturedDoc = docObj;
+          return { download: function(fname) { downloadedName = fname; } };
+        }
+      }
+    };
+    vm.createContext(exportSandbox);
+    vm.runInContext(exportBundleSrc, exportSandbox);
+    if (hasSashimi) {
+      exportSandbox.sai2_state = { data: pdfData, filter_oid: 'o1', hover_oid: null, hover_el: null };
+    }
+    assert.strictEqual(typeof clickHandler, 'function', 'Expected #ExportPdf click handler');
+    clickHandler();
+    assert.ok(capturedDoc, 'Expected pdfMake.createPdf(doc) to be invoked');
+    assert.strictEqual(downloadedName, 'NM_000245.4_c.1527+1G_A.pdf');
+    return capturedDoc;
+  }
+
+  // Scenario A: Full splicing export ordering inside #splicing
+  var fullDoc = runActualExportPdf(true, true, true);
+  var labels = [];
+  var sashimiBlock = null;
+  for (var idx = 0; idx < fullDoc.content.length; idx++) {
+    var item = fullDoc.content[idx];
+    if (item && typeof item === 'object') {
+      if (typeof item.text === 'string') {
+        labels.push(item.text);
+      }
+      else if (item.unbreakable === true && Array.isArray(item.stack)) {
+        for (var st = 0; st < item.stack.length; st++) {
+          if (item.stack[st] && item.stack[st].text === c.SAI2_PDF_VISUAL_SUBTITLE) {
+            labels.push(item.stack[st].text);
+            sashimiBlock = item;
+          }
+        }
+      }
+    }
+  }
+  assert.strictEqual(labels.indexOf('SpliceAI2 predictions'), -1, 'Zero standalone SpliceAI2 predictions title in doc.content');
+  assert.strictEqual(labels.indexOf('SpliceAI2 summary'), -1, 'Zero standalone SpliceAI2 summary subtitle in doc.content');
+
+  var posSplicingTitle = labels.indexOf('Splicing context and predictions');
+  var posSplicingTbl = labels.indexOf(c.SAI2_PDF_SPLICING_SUBTITLE);
+  var posAbspliceBar = labels.indexOf('AbSplice tissue prediction');
+  var posOutcomes = labels.indexOf('SpliceAI2 predicted outcomes');
+  var posSashimi = labels.indexOf(c.SAI2_PDF_VISUAL_SUBTITLE);
+  var posFullTop3 = labels.indexOf('SpliceAI2 full predictions');
+  var posIgv = labels.indexOf('SpliceAI-visual IGV view');
+
+  assert.ok(posSplicingTitle !== -1 && posSplicingTbl > posSplicingTitle, 'splicing_table follows Splicing context title');
+  assert.ok(posAbspliceBar > posSplicingTbl, 'absplice_bar follows splicing_table');
+  assert.ok(posOutcomes > posAbspliceBar, 'spliceai2_outcomes_table follows absplice_bar');
+  assert.ok(posSashimi > posOutcomes, 'Sashimi unbreakable stack follows spliceai2_outcomes_table');
+  assert.ok(posFullTop3 > posSashimi, 'spliceai2_full_table follows Sashimi unbreakable stack');
+  assert.ok(posIgv > posFullTop3, 'igv_div follows spliceai2_full_table');
+
+  assert.ok(sashimiBlock && sashimiBlock.unbreakable === true);
+  assert.strictEqual(sashimiBlock.stack[0].text, 'SpliceAI2-visual Sashimi view');
+  assert.strictEqual(sashimiBlock.stack[0].style, 'table_subtitle');
+  assert.strictEqual(sashimiBlock.stack[0].tocItem, true);
+  assert.strictEqual(sashimiBlock.stack[1], ' ');
+  assert.strictEqual(sashimiBlock.stack[2].width, 500);
+  assert.strictEqual(sashimiBlock.stack[2].alignment, 'center');
+  assert.ok(sashimiBlock.stack[2].svg.indexOf('viewBox="0 0 980 386"') !== -1);
+
+  // Scenario B: summary score = 0.00 (no Sashimi SVG) -> skips Sashimi block cleanly while coloring 0.00 green in #splicing_table
+  var zeroDoc = runActualExportPdf(false, false, false);
+  var zeroHasSashimi = JSON.stringify(zeroDoc.content).indexOf('SpliceAI2-visual Sashimi view') !== -1;
+  assert.strictEqual(zeroHasSashimi, false, '0.00 variant without #sai2_svg skips Sashimi PDF block cleanly');
+
+  // Real pdfmake.min.js 0.2.5 binary %PDF- integration check (auto-probing static/ vendor path + NODE_PATH)
+  var staticDir = path.resolve(__dirname, '..', 'MobiDetailsApp', 'static', 'javascript', 'pdfmake', '0.2.5');
+  var pdfmakePath = null;
+  var vfsPath = null;
+  var staticPdfmake = path.join(staticDir, 'pdfmake.min.js');
+  if (fs.existsSync(staticPdfmake)) {
+    pdfmakePath = staticPdfmake;
+    if (fs.existsSync(path.join(staticDir, 'vfs_fonts.min.js'))) {
+      vfsPath = path.join(staticDir, 'vfs_fonts.min.js');
+    }
+    else if (fs.existsSync(path.join(staticDir, 'vfs_fonts.js'))) {
+      vfsPath = path.join(staticDir, 'vfs_fonts.js');
+    }
+  }
+  else {
+    try {
+      pdfmakePath = require.resolve('pdfmake/build/pdfmake.min.js');
+      var buildDir = path.dirname(pdfmakePath);
+      if (fs.existsSync(path.join(buildDir, 'vfs_fonts.min.js'))) {
+        vfsPath = path.join(buildDir, 'vfs_fonts.min.js');
+      }
+      else if (fs.existsSync(path.join(buildDir, 'vfs_fonts.js'))) {
+        vfsPath = path.join(buildDir, 'vfs_fonts.js');
+      }
+    }
+    catch (resolveErr) {
+      pdfmakePath = null;
+    }
+  }
+
+  if (!pdfmakePath || !vfsPath) {
+    console.log('    [NOTE] pdfmake 0.2.5 not found in static/ or NODE_PATH; skipping real binary %PDF- buffer step');
+    done();
+    return;
+  }
+
+  var realPdfMake = require(pdfmakePath);
+  var realVfsMod = require(vfsPath);
+  if (realVfsMod && realVfsMod.pdfMake && realVfsMod.pdfMake.vfs) {
+    realPdfMake.vfs = realVfsMod.pdfMake.vfs;
+  }
+  else if (realVfsMod && realVfsMod.vfs) {
+    realPdfMake.vfs = realVfsMod.vfs;
+  }
+  if (!realPdfMake.vfs) {
+    var vfsSandbox = { pdfMake: {}, window: {} };
+    vfsSandbox.self = vfsSandbox;
+    vm.runInNewContext(fs.readFileSync(vfsPath, 'utf8'), vfsSandbox);
+    realPdfMake.vfs = (vfsSandbox.pdfMake && vfsSandbox.pdfMake.vfs) || (vfsSandbox.window.pdfMake && vfsSandbox.window.pdfMake.vfs);
+  }
+  assert.ok(realPdfMake && typeof realPdfMake.createPdf === 'function' && realPdfMake.vfs, 'Loaded pdfmake 0.2.5 + vfs_fonts');
+
+  // Also append the zoomed +/- 45 bp ACGT + ^ALT + active-filter inline opacity/display SVG so BOTH SVGs render through SVGMeasure + SVGtoPDF!
+  var filteredZoomSvg = pdfSvgZoomed
+    .replace('class="sai2-arc-grp sai2-interactive"', 'class="sai2-arc-grp sai2-interactive" style="opacity: 0.15;"')
+    .replace('style="display:none;"', 'style="display: inline;"')
+    .replace('stroke-opacity="0"', 'stroke-opacity="0.90" stroke-dasharray=""');
+  fullDoc.content.push(
+    ' ',
+    {
+      unbreakable: true,
+      stack: [
+        { text: 'SpliceAI2-visual Sashimi view (zoomed ACGT)', style: 'table_subtitle', tocItem: true },
+        ' ',
+        { svg: filteredZoomSvg, width: 500, alignment: 'center' }
+      ]
+    }
+  );
+
+  var warnings = [];
+  var origWarn = console.warn;
+  console.warn = function() {
+    warnings.push(Array.prototype.slice.call(arguments).join(' '));
+  };
+  try {
+    realPdfMake.createPdf(fullDoc).getBuffer(function(buf) {
+      console.warn = origWarn;
+      try {
+        var pdfBuf = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+        assert.strictEqual(pdfBuf.slice(0, 5).toString('ascii'), '%PDF-', 'Generated buffer must start with %PDF-');
+        assert.ok(pdfBuf.length > 15000, 'Expected non-trivial vector PDF size (>15 KB), got ' + pdfBuf.length);
+        assert.deepStrictEqual(warnings, [], 'Expected zero SVGtoPDF / pdfMake warnings, got: ' + warnings.join('; '));
+        console.log('    [VERIFIED] Real pdfmake 0.2.5 rendered ' + pdfBuf.length + '-byte %PDF- buffer with 0 warnings');
+        done();
+      }
+      catch (assertErr) {
+        done(assertErr);
+      }
+    });
+  }
+  catch (syncErr) {
+    console.warn = origWarn;
+    done(syncErr);
+  }
+});
+
+function runNextAsync(idx) {
+  if (idx >= asyncQueue.length) {
+    console.log('All ' + passed + ' SpliceAI2 A/C/G/T Node.js tests passed!');
+    return;
+  }
+  var item = asyncQueue[idx];
+  var finished = false;
+  item.fn(function(err) {
+    if (finished) {
+      return;
+    }
+    finished = true;
+    pendingAsync--;
+    if (err) {
+      throw err;
+    }
+    passed++;
+    console.log('  PASS:', item.name);
+    runNextAsync(idx + 1);
+  });
+}
+runNextAsync(0);

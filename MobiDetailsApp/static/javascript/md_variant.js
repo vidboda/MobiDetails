@@ -1673,7 +1673,7 @@ $(document).ready(function() {
     ]
   });
   // deal with dbscSNV/spliceai table which can be empty
-  if (!$('#spliceai_ag_50_tr').length && !$('#dbscsnvada').length && !$('#dbscsnvrf').length && !$('#absplice_max').length && !$('#no_absplice_max').length) {
+  if (!$('#spliceai_ag_50_tr').length && !$('#spliceai2_summary_tr').length && !$('#no_spliceai2_tr').length && !$('#dbscsnvada').length && !$('#dbscsnvrf').length && !$('#absplice_max').length && !$('#no_absplice_max').length) {
     $('#splicing_table').hide();
     $('#splicing_table').DataTable().destroy();
   }
@@ -1736,7 +1736,6 @@ $(document).ready(function() {
     for (var i = 0, ien = data.body.length; i < ien; i++) {
       var row_feat = (data.body[i] && data.body[i][0]) ? String(data.body[i][0]) : '';
       var is_sai2_row = (
-        table_id === 'spliceai2_summary_table' ||
         table_id === 'spliceai2_outcomes_table' ||
         table_id === 'spliceai2_full_table' ||
         row_feat.indexOf('spliceAI2') !== -1
@@ -1748,14 +1747,21 @@ $(document).ready(function() {
           else if (d === 'Possibly Damaging') {color_style = '#FF6020'}
           else if (d === 'Tolerated' || d === 'Neutral' || d === 'Benign' || d === 'Likely Benign') {color_style = '#00A020'}
         }
-        else if (table_title === 'dbscSNV, SpliceAI and AbSplice' || table_title === 'SpliceAI2 summary' || table_title === 'SpliceAI2 predicted outcomes' || table_title === 'SpliceAI2 full predictions'){
+        else if (
+          table_id === 'splicing_table' ||
+          table_id === 'spliceai2_outcomes_table' ||
+          table_id === 'spliceai2_full_table' ||
+          table_title === 'dbscSNV, SpliceAI and AbSplice' ||
+          table_title === 'dbscSNV, SpliceAI, AbSplice and SpliceAI2' ||
+          table_title === 'SpliceAI2 predicted outcomes' ||
+          table_title === 'SpliceAI2 full predictions'
+        ) {
           // we need to split str to get actual spliceAI values
           var split_str = String(d).replace(/^\s+/, '').split(/\s+/);
           var re_sai2 = /^[+-]?\d(\.\d+)?$/;
           var re = /^\d\.\d{2}$/;
           var totest = Math.abs(parseFloat(split_str[0]));
           var is_sai2_score_col = (
-            (table_id === 'spliceai2_summary_table' && cIdx === 1) ||
             (table_id === 'spliceai2_outcomes_table' && (cIdx === 2 || cIdx === 3)) ||
             (table_id === 'spliceai2_full_table' && cIdx >= 1) ||
             (table_id === 'splicing_table' && cIdx === 1)
@@ -2034,7 +2040,7 @@ $(document).ready(function() {
       );
     }
     if ($.fn.DataTable.isDataTable('#splicing_table')) {
-      doc = convert_dt(config, "splicing_table", "dbscSNV, SpliceAI and AbSplice", "table_subtitle", doc);
+      doc = convert_dt(config, "splicing_table", SAI2_PDF_SPLICING_SUBTITLE, "table_subtitle", doc);
     }
     if ($('#absplice_bar').width() > 0) {
       // transform bar charts into pdf
@@ -2046,6 +2052,27 @@ $(document).ready(function() {
         {image: absplice_bar_chart, width: 500, alignment: 'center'}
       );
     }
+    if ($.fn.DataTable.isDataTable('#spliceai2_outcomes_table')) {
+      doc = convert_dt(config, "spliceai2_outcomes_table", SAI2_PDF_OUTCOMES_SUBTITLE, "table_subtitle", doc);
+    }
+    var sai2_pdf_svg = get_spliceai2_pdf_svg();
+    if (sai2_pdf_svg) {
+      doc['content'].push(
+        " ",
+        {
+          unbreakable: true,
+          stack: [
+            {text: SAI2_PDF_VISUAL_SUBTITLE, style: "table_subtitle", tocItem: true},
+            " ",
+            {svg: sai2_pdf_svg, width: SAI2_PDF_SVG_WIDTH, alignment: 'center'}
+          ]
+        },
+        " "
+      );
+    }
+    if ($.fn.DataTable.isDataTable('#spliceai2_full_table')) {
+      doc = convert_dt(config, "spliceai2_full_table", SAI2_PDF_FULL_SUBTITLE, "table_subtitle", doc);
+    }
     if ($('#igv_div').length && igv.browser) {
       // var igv_svg = igv.browser.toSVG();
       doc['content'].push(
@@ -2056,35 +2083,6 @@ $(document).ready(function() {
         {svg: igv.browser.toSVG(), width: 500, alignment: 'center'},
         " ",
       );
-    }
-    if ($.fn.DataTable.isDataTable('#spliceai2_summary_table') || $('#spliceai2_summary_val').length || $('#spliceai2_nomatch_val').length || $.fn.DataTable.isDataTable('#spliceai2_outcomes_table') || $.fn.DataTable.isDataTable('#spliceai2_full_table')) {
-      doc['content'].push(
-        " ",
-        {text: "SpliceAI2 predictions", style: "table_title", tocItem: true},
-        " "
-      );
-      if ($.fn.DataTable.isDataTable('#spliceai2_summary_table')) {
-        doc = convert_dt(config, "spliceai2_summary_table", "SpliceAI2 summary", "table_subtitle", doc);
-      }
-      else if ($('#spliceai2_summary_val').length) {
-        var sai2_sum_txt = String($('#spliceai2_summary_val').text()).replace(/^\s+|\s+$/g, '').replace(/\s+/g, ' ');
-        var sai2_top1d_txt = $('#spliceai2_top1d_val').length ? String($('#spliceai2_top1d_val').text()).replace(/^\s+|\s+$/g, '').replace(/\s+/g, ' ') : '';
-        if (sai2_sum_txt) {
-          doc['content'].push({text: "SpliceAI2 summary score: " + sai2_sum_txt + (sai2_top1d_txt ? " " + sai2_top1d_txt : ""), style: "table_subtitle"});
-        }
-      }
-      else if ($('#spliceai2_nomatch_val').length) {
-        var sai2_nm_txt = String($('#spliceai2_nomatch_val').text()).replace(/^\s+|\s+$/g, '').replace(/\s+/g, ' ');
-        if (sai2_nm_txt) {
-          doc['content'].push({text: "SpliceAI2: " + sai2_nm_txt, style: "table_subtitle"});
-        }
-      }
-      if ($.fn.DataTable.isDataTable('#spliceai2_outcomes_table')) {
-        doc = convert_dt(config, "spliceai2_outcomes_table", "SpliceAI2 predicted outcomes", "table_subtitle", doc);
-      }
-      if ($.fn.DataTable.isDataTable('#spliceai2_full_table')) {
-        doc = convert_dt(config, "spliceai2_full_table", "SpliceAI2 full predictions", "table_subtitle", doc);
-      }
     }
     if ($('#missense_table').length) {
       doc['content'].push(
@@ -2228,18 +2226,103 @@ $(document).ready(function() {
    SpliceAI2-visual Sashimi SVG Renderer (Zero external dependencies)
    ========================================================================== */
 var sai2_state = null;
+var SAI2_SVG_NS = 'http://www.w3.org/2000/svg';
 var SAI2_DEFAULT_READOUT = 'Hover an arc, exon, or site for details; click to filter an outcome (click outside to reset). Drag horizontally or use \u2212 / + to zoom.';
+
+// Horizontal viewport geometry
 var SAI2_VB_W = 980;
-var SAI2_VB_H = 386;
-var SAI2_EXPORT_H = 400;
-var SAI2_CLIP_H = 368;
 var SAI2_X_LEFT = 64;
 var SAI2_X_RIGHT = 956;
 var SAI2_PLOT_W = SAI2_X_RIGHT - SAI2_X_LEFT;
+var SAI2_HEADER_Y = 14;
+var SAI2_HEADER_RIGHT_RESERVE = 165;
+var SAI2_CLIP_Y = 18;
+
+// Vertical track hierarchy: Row 1 Wild-Type (REF) -> Row 2 Mutant (ALT) -> Row 3 1D Sites (ALT) -> Gene model -> Sequence strip
+var SAI2_TRACK_TITLE_OFFSET = 5;
+var SAI2_WT_Y_TOP = 34;
+var SAI2_WT_LANE_H = 84;
+var SAI2_WT_Y_BASE = SAI2_WT_Y_TOP + SAI2_WT_LANE_H;
+var SAI2_TRACK_GAP = 21;
+var SAI2_MUT_Y_TOP = SAI2_WT_Y_BASE + SAI2_TRACK_GAP;
+var SAI2_MUT_LANE_H = 88;
+var SAI2_MUT_Y_BASE = SAI2_MUT_Y_TOP + SAI2_MUT_LANE_H;
+var SAI2_EXON_H = 30;
+
+var SAI2_1D_GAP = 23;
+var SAI2_1D_Y_TOP = SAI2_MUT_Y_BASE + SAI2_1D_GAP;
+var SAI2_1D_H = 42;
+var SAI2_1D_Y_BASE = SAI2_1D_Y_TOP + SAI2_1D_H;
+var SAI2_1D_HDR_OFFSET = 6;
+var SAI2_1D_HDR_Y = SAI2_1D_Y_TOP - SAI2_1D_HDR_OFFSET;
+var SAI2_1D_UNM_TICK_H = 4.5;
+var SAI2_1D_ABOLISHED_CY_OFFSET = 2;
+var SAI2_1D_ABOLISHED_R = 2.6;
+var SAI2_1D_WT_SHIFT_X = 2.5;
+
+var SAI2_GENE_GAP = 30;
+var SAI2_GENE_Y = SAI2_1D_Y_BASE + SAI2_GENE_GAP;
+var SAI2_GENE_LBL_OFFSET = 21;
+var SAI2_GENE_LBL_Y = SAI2_GENE_Y + SAI2_GENE_LBL_OFFSET;
+var SAI2_GENE_CDS_H = 13;
+var SAI2_GENE_UTR_H = 7;
+var SAI2_GENE_PE_H = 12;
+
+var SAI2_VAR_LINE_Y1 = SAI2_CLIP_Y + 2;
+var SAI2_VAR_LINE_Y2 = SAI2_GENE_Y - 2;
+
 var SAI2_SEQ_Y_TOP = 354;
-var SAI2_SEQ_Y_BOT = 372;
-var SAI2_SEQ_TEXT_Y = 366.5;
-var SAI2_SEQ_ALT_Y = 383;
+var SAI2_SEQ_H = 18;
+var SAI2_SEQ_Y_BOT = SAI2_SEQ_Y_TOP + SAI2_SEQ_H;
+var SAI2_SEQ_MID_Y = SAI2_SEQ_Y_TOP + SAI2_SEQ_H * 0.5;
+var SAI2_SEQ_CARET_PAD = 0.5;
+var SAI2_SEQ_TEXT_Y = SAI2_SEQ_Y_TOP + 12.5;
+var SAI2_SEQ_ALT_Y = SAI2_SEQ_Y_BOT + 11;
+
+var SAI2_VB_H = SAI2_SEQ_ALT_Y + 3;
+var SAI2_CLIP_H = SAI2_VB_H - SAI2_CLIP_Y;
+var SAI2_EXPORT_H = SAI2_VB_H + 14;
+var SAI2_EXPORT_WM_X = SAI2_X_RIGHT;
+var SAI2_EXPORT_WM_Y = SAI2_VB_H + 7;
+
+// Arc & score pill styling / geometry constants
+var SAI2_WT_COL = '#718096';
+var SAI2_MUT_COL = '#2b6cb0';
+var SAI2_GAIN_COL = '#c53030';
+var SAI2_ALT_GAIN_COL = '#0f766e';
+var SAI2_LOST_COL = '#64748b';
+var SAI2_LOST_TXT_COL = '#475569';
+var SAI2_LOST_BG = '#f8fafc';
+var SAI2_PILL_BG = '#ffffff';
+var SAI2_UNM_COL = '#cbd5e1';
+
+var SAI2_PILL_H = 12;
+var SAI2_PILL_RX = 0;
+var SAI2_PILL_FONT_SIZE = 9.5;
+var SAI2_PILL_TEXT_DY = 3.2;
+var SAI2_PILL_COLLIDE_HALF_H = 6.5;
+var SAI2_PILL_CHAR_HALF_W = 2.85;
+var SAI2_PILL_HALF_PAD = 2;
+var SAI2_PILL_MIN_HALF_W = 12;
+var SAI2_PILL_MIN_VIS_W_ALT = 36;
+var SAI2_PILL_MIN_VIS_W_REF = 44;
+var SAI2_PILL_FIT_MARGIN = 4;
+var SAI2_PILL_DUAL_CLEARANCE = 14;
+var SAI2_PILL_TOP_PAD = 6;
+var SAI2_PILL_BOT_PAD = 8;
+
+// Standalone SVG & pdfMake PDF export constants
+var SAI2_EXPORT_BG_COLOR = '#ffffff';
+var SAI2_EXPORT_FONT_FAMILY = 'Arial,sans-serif';
+var SAI2_WATERMARK_TEXT = 'MobiDetails - SpliceAI2 Visual';
+var SAI2_WATERMARK_FONT_SIZE = '9.5';
+var SAI2_WATERMARK_COLOR = '#94a3b8';
+var SAI2_PDF_SVG_WIDTH = 500;
+var SAI2_PDF_SPLICING_SUBTITLE = 'dbscSNV, SpliceAI, AbSplice and SpliceAI2';
+var SAI2_PDF_OUTCOMES_SUBTITLE = 'SpliceAI2 predicted outcomes';
+var SAI2_PDF_VISUAL_SUBTITLE = 'SpliceAI2-visual Sashimi view';
+var SAI2_PDF_FULL_SUBTITLE = 'SpliceAI2 full predictions';
+
 var SAI2_SEQ_MIN_PX_PER_BP = 7.5;
 var SAI2_SEQ_CHUNK_SIZE = 500;
 var SAI2_SEQ_RETRY_COOLDOWN_MS = 10000;
@@ -2965,6 +3048,7 @@ function init_spliceai2_visual(data) {
 
   var svg = document.getElementById('sai2_svg');
   if (svg) {
+    svg.setAttribute('viewBox', '0 0 ' + SAI2_VB_W + ' ' + SAI2_VB_H);
     function end_sai2_drag(allow_click, ev) {
       if (!sai2_state) {
         return;
@@ -3221,50 +3305,130 @@ function full_spliceai2_zoom() {
   render_spliceai2_sashimi();
 }
 
-// Export the exact currently displayed Sashimi view (filter, scale, and zoom) as a standalone SVG file
-function download_spliceai2_svg() {
-  var svg = document.getElementById('sai2_svg');
-  if (!svg || !sai2_state) {
+function sanitize_sai2_pdf_svg_markup(svg_markup) {
+  return String(svg_markup || '')
+    .replace(/<title>[\s\S]*?<\/title>/g, '')
+    .replace(/\u2192/g, '-&gt;')
+    .replace(/\u25b2/g, '^');
+}
+
+function sanitize_sai2_pdf_dom_node(root_el) {
+  if (!root_el) {
     return;
   }
-  clear_sai2_hover();
-  var clone = svg.cloneNode(true);
-  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-  clone.setAttribute('viewBox', '0 0 ' + SAI2_VB_W + ' ' + SAI2_EXPORT_H);
-  clone.setAttribute('width', String(SAI2_VB_W));
-  clone.setAttribute('height', String(SAI2_EXPORT_H));
-  clone.removeAttribute('style');
-  clone.classList.remove('sai2-dragging');
+  if (typeof root_el.querySelectorAll === 'function') {
+    var titles = root_el.querySelectorAll('title');
+    for (var t = 0; t < titles.length; t++) {
+      if (titles[t].parentNode) {
+        titles[t].parentNode.removeChild(titles[t]);
+      }
+    }
+  }
+  function walk_text(node) {
+    if (!node) {
+      return;
+    }
+    if (node.nodeType === 3 && typeof node.nodeValue === 'string') {
+      node.nodeValue = node.nodeValue.replace(/\u2192/g, '->').replace(/\u25b2/g, '^');
+      return;
+    }
+    var kids = node.childNodes;
+    if (kids && kids.length) {
+      for (var i = 0; i < kids.length; i++) {
+        walk_text(kids[i]);
+      }
+    }
+  }
+  walk_text(root_el);
+}
 
-  // prepend a crisp white background so standalone viewers do not render transparency as dark
-  var bg_rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+// Shared SVG clone/serializer for both standalone .svg download and pdfMake PDF export
+function build_spliceai2_export_svg(options) {
+  var opts = options || {};
+  var for_pdf = Boolean(opts.forPdf);
+  var svg = document.getElementById('sai2_svg');
+  if (!svg || !sai2_state) {
+    return null;
+  }
+  var has_content = Boolean(
+    (svg.innerHTML && String(svg.innerHTML).replace(/\s+/g, '')) ||
+    (svg.childNodes && svg.childNodes.length) ||
+    (svg.children && svg.children.length)
+  );
+  if (!has_content) {
+    return null;
+  }
+  clear_sai2_hover();
+
+  var export_h = for_pdf ? SAI2_VB_H : SAI2_EXPORT_H;
+  var clone = svg.cloneNode(true);
+  clone.setAttribute('xmlns', SAI2_SVG_NS);
+  clone.setAttribute('viewBox', '0 0 ' + SAI2_VB_W + ' ' + export_h);
+  clone.setAttribute('width', String(SAI2_VB_W));
+  clone.setAttribute('height', String(export_h));
+  clone.removeAttribute('style');
+  if (clone.classList && typeof clone.classList.remove === 'function') {
+    clone.classList.remove('sai2-dragging');
+  }
+
+  // prepend a crisp white background so standalone viewers and PDF canvases never render transparency as dark
+  var bg_rect = document.createElementNS(SAI2_SVG_NS, 'rect');
   bg_rect.setAttribute('x', '0');
   bg_rect.setAttribute('y', '0');
   bg_rect.setAttribute('width', String(SAI2_VB_W));
-  bg_rect.setAttribute('height', String(SAI2_EXPORT_H));
-  bg_rect.setAttribute('fill', '#ffffff');
+  bg_rect.setAttribute('height', String(export_h));
+  bg_rect.setAttribute('fill', SAI2_EXPORT_BG_COLOR);
   clone.insertBefore(bg_rect, clone.firstChild);
 
-  // append subtle watermark only on exported SVG files
-  var wm_text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-  wm_text.setAttribute('x', '956');
-  wm_text.setAttribute('y', '393');
-  wm_text.setAttribute('text-anchor', 'end');
-  wm_text.setAttribute('font-family', 'Arial,sans-serif');
-  wm_text.setAttribute('font-size', '9.5');
-  wm_text.setAttribute('fill', '#94a3b8');
-  wm_text.textContent = 'MobiDetails - SpliceAI2 Visual';
-  clone.appendChild(wm_text);
+  if (!for_pdf) {
+    // append subtle watermark only on standalone exported SVG files
+    var wm_text = document.createElementNS(SAI2_SVG_NS, 'text');
+    wm_text.setAttribute('x', String(SAI2_EXPORT_WM_X));
+    wm_text.setAttribute('y', String(SAI2_EXPORT_WM_Y));
+    wm_text.setAttribute('text-anchor', 'end');
+    wm_text.setAttribute('font-family', SAI2_EXPORT_FONT_FAMILY);
+    wm_text.setAttribute('font-size', SAI2_WATERMARK_FONT_SIZE);
+    wm_text.setAttribute('fill', SAI2_WATERMARK_COLOR);
+    wm_text.textContent = SAI2_WATERMARK_TEXT;
+    clone.appendChild(wm_text);
+  }
+  else {
+    sanitize_sai2_pdf_dom_node(clone);
+  }
 
-  var serializer = new XMLSerializer();
-  var svg_str = '<?xml version="1.0" encoding="UTF-8"?>\n' + serializer.serializeToString(clone);
+  var serialized = '';
+  if (typeof XMLSerializer !== 'undefined') {
+    var serializer = new XMLSerializer();
+    serialized = serializer.serializeToString(clone);
+  }
+  if (!serialized || serialized.indexOf('viewBox=') === -1) {
+    var bg_markup = '<rect x="0" y="0" width="' + SAI2_VB_W + '" height="' + export_h + '" fill="' + SAI2_EXPORT_BG_COLOR + '"/>';
+    var wm_markup = for_pdf ? '' : ('<text x="' + SAI2_EXPORT_WM_X + '" y="' + SAI2_EXPORT_WM_Y + '" text-anchor="end" font-family="' + SAI2_EXPORT_FONT_FAMILY + '" font-size="' + SAI2_WATERMARK_FONT_SIZE + '" fill="' + SAI2_WATERMARK_COLOR + '">' + SAI2_WATERMARK_TEXT + '</text>');
+    serialized = '<svg xmlns="' + SAI2_SVG_NS + '" viewBox="0 0 ' + SAI2_VB_W + ' ' + export_h + '" width="' + SAI2_VB_W + '" height="' + export_h + '">' + bg_markup + (clone.innerHTML || '') + wm_markup + '</svg>';
+  }
+  if (for_pdf) {
+    return sanitize_sai2_pdf_svg_markup(serialized);
+  }
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' + serialized;
+}
+
+function get_spliceai2_pdf_svg() {
+  return build_spliceai2_export_svg({ forPdf: true });
+}
+
+// Export the exact currently displayed Sashimi view (filter, scale, and zoom) as a standalone SVG file
+function download_spliceai2_svg() {
+  var svg_str = build_spliceai2_export_svg({ forPdf: false });
+  if (!svg_str) {
+    return;
+  }
   var blob = new Blob([svg_str], { type: 'image/svg+xml;charset=utf-8' });
   var url = URL.createObjectURL(blob);
 
   var base_name = '';
   var nom_el = document.getElementById('hgvs_nm_nom');
   if (nom_el && nom_el.textContent) {
-    base_name = nom_el.textContent.trim();
+    base_name = String(nom_el.textContent).replace(/^\s+|\s+$/g, '');
   }
   else {
     base_name = sai2_state.data.cName || 'spliceai2_visual';
@@ -3377,6 +3541,74 @@ function assign_sai2_tiers(junctions) {
   return sorted;
 }
 
+function sai2_pill_metrics(text_str) {
+  var half_w = Math.max(
+    SAI2_PILL_MIN_HALF_W,
+    Math.round(text_str.length * SAI2_PILL_CHAR_HALF_W + SAI2_PILL_HALF_PAD)
+  );
+  return {
+    halfW: half_w,
+    rectW: half_w * 2 - 2
+  };
+}
+
+function sai2_format_signed_delta(delta_num) {
+  var rounded = Math.round(delta_num * 100) / 100;
+  if (rounded === 0) {
+    return '0.00';
+  }
+  return (rounded > 0 ? '+' : '') + rounded.toFixed(2);
+}
+
+function build_sai2_arc_pill(score_val, eff_delta, is_alt, is_complete_loss, arc_col, vis_w) {
+  var score_str = score_val.toFixed(2);
+  var pill_bg = is_complete_loss ? SAI2_LOST_BG : SAI2_PILL_BG;
+  var primary_col = is_complete_loss ? SAI2_LOST_TXT_COL : arc_col;
+  var pill_border = is_complete_loss
+    ? (' stroke="' + SAI2_LOST_COL + '" stroke-width="0.7" stroke-opacity="0.7" shape-rendering="crispEdges"')
+    : '';
+
+  var has_delta = is_alt && typeof eff_delta === 'number' && !isNaN(eff_delta);
+  var is_changed = has_delta && Math.abs(eff_delta) > 0.01;
+  var min_vis_w = (is_changed || is_complete_loss) ? SAI2_PILL_MIN_VIS_W_ALT : SAI2_PILL_MIN_VIS_W_REF;
+  if (vis_w < min_vis_w) {
+    return null;
+  }
+
+  var rounded_d = has_delta ? (Math.round(eff_delta * 100) / 100) : 0;
+  if (has_delta && (rounded_d !== 0 || is_complete_loss)) {
+    var delta_part = ' (' + sai2_format_signed_delta(eff_delta) + ')';
+    var dual_plain = score_str + delta_part;
+    var dual_m = sai2_pill_metrics(dual_plain);
+    if (vis_w >= dual_m.rectW + SAI2_PILL_DUAL_CLEARANCE) {
+      var dual_html = is_complete_loss
+        ? sai2_esc_html(dual_plain)
+        : ('<tspan fill="' + primary_col + '">' + sai2_esc_html(score_str) + '</tspan><tspan fill="' + SAI2_LOST_TXT_COL + '">' + sai2_esc_html(delta_part) + '</tspan>');
+      return {
+        pillHtml: dual_html,
+        pillBg: pill_bg,
+        col: primary_col,
+        borderAttr: pill_border,
+        halfW: dual_m.halfW,
+        rectW: dual_m.rectW
+      };
+    }
+  }
+
+  var single_m = sai2_pill_metrics(score_str);
+  if (vis_w < Math.max(min_vis_w, single_m.rectW + SAI2_PILL_FIT_MARGIN)) {
+    return null;
+  }
+  return {
+    pillHtml: sai2_esc_html(score_str),
+    pillBg: pill_bg,
+    col: primary_col,
+    borderAttr: pill_border,
+    halfW: single_m.halfW,
+    rectW: single_m.rectW
+  };
+}
+
 function render_spliceai2_sashimi() {
   if (!sai2_state) {
     return;
@@ -3414,52 +3646,55 @@ function render_spliceai2_sashimi() {
   var svg_parts = [];
 
   // clip all scrolling track content cleanly to the plot area so off-screen arcs never glue to borders
-  svg_parts.push('<defs><clipPath id="sai2_plot_clip"><rect x="' + x_left + '" y="18" width="' + SAI2_PLOT_W + '" height="' + SAI2_CLIP_H + '"/></clipPath></defs>');
+  svg_parts.push('<defs><clipPath id="sai2_plot_clip"><rect x="' + x_left + '" y="' + SAI2_CLIP_Y + '" width="' + SAI2_PLOT_W + '" height="' + SAI2_CLIP_H + '"/></clipPath></defs>');
 
   // vertical dashed variant cursor across all tracks
   if (data.pos >= g_min && data.pos <= g_max) {
     var var_x = x_of(data.pos);
-    svg_parts.push('<g clip-path="url(#sai2_plot_clip)"><line x1="' + var_x.toFixed(1) + '" y1="20" x2="' + var_x.toFixed(1) + '" y2="320" stroke="#c53030" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.65"/></g>');
+    svg_parts.push('<g clip-path="url(#sai2_plot_clip)"><line x1="' + var_x.toFixed(1) + '" y1="' + SAI2_VAR_LINE_Y1 + '" x2="' + var_x.toFixed(1) + '" y2="' + SAI2_VAR_LINE_Y2 + '" stroke="' + SAI2_GAIN_COL + '" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.65"/></g>');
     var raw_cname = String(data.cName || '');
     var is_trunc_cname = raw_cname.length > 36;
     var disp_cname = is_trunc_cname ? (raw_cname.slice(0, 35) + '...') : raw_cname;
     var est_half_w = Math.max(26, disp_cname.length * 3.0);
-    var label_x = Math.max(x_left + est_half_w, Math.min(x_right - 165 - est_half_w, var_x));
+    var label_x = Math.max(x_left + est_half_w, Math.min(x_right - SAI2_HEADER_RIGHT_RESERVE - est_half_w, var_x));
     var cname_title = is_trunc_cname ? ('<title>' + sai2_esc_html(raw_cname) + '</title>') : '';
-    svg_parts.push('<text x="' + label_x.toFixed(1) + '" y="14" text-anchor="middle" font-family="Arial,sans-serif" font-size="9.5" fill="#991b1b">' + cname_title + sai2_esc_html(disp_cname) + '</text>');
+    svg_parts.push('<text x="' + label_x.toFixed(1) + '" y="' + SAI2_HEADER_Y + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="9.5" fill="#991b1b">' + cname_title + sai2_esc_html(disp_cname) + '</text>');
   }
 
   var orient_txt = x_of.flipped
     ? "5' \u2192 3' (\u2212 strand reversed)"
     : (data.strand === '-' ? 'GRCh38 (+) (\u2212 strand gene)' : 'GRCh38 (+ strand)');
-  svg_parts.push('<text x="' + x_right + '" y="14" text-anchor="end" font-family="Arial,sans-serif" font-size="10.5" fill="#666666">' + sai2_esc_html(orient_txt) + '</text>');
+  svg_parts.push('<text x="' + x_right + '" y="' + SAI2_HEADER_Y + '" text-anchor="end" font-family="Arial,sans-serif" font-size="10.5" fill="#666666">' + sai2_esc_html(orient_txt) + '</text>');
 
-  var EXON_H = 30;
-  var EXT_RED = '#c53030';
+  var EXON_H = SAI2_EXON_H;
+  var EXT_RED = SAI2_GAIN_COL;
 
   function draw_track(y_base, lane_h, is_alt) {
     var y_top = y_base - lane_h;
-    var base_col = is_alt ? '#2b6cb0' : '#718096';
+    var base_col = is_alt ? SAI2_MUT_COL : SAI2_WT_COL;
     var track_title = is_alt ? 'Mutant (ALT)' : 'Wild-Type (REF)';
+    var title_y = y_top - SAI2_TRACK_TITLE_OFFSET;
 
     // place compact track title and axes outside the clip region
-    svg_parts.push('<text x="' + x_left + '" y="' + (y_top - 5) + '" font-family="Arial,sans-serif" font-size="10" font-weight="700" fill="' + base_col + '">' + track_title + '</text>');
+    svg_parts.push('<text x="' + x_left + '" y="' + title_y + '" font-family="Arial,sans-serif" font-size="10" font-weight="700" fill="' + base_col + '">' + track_title + '</text>');
+    if (!is_alt) {
+      svg_parts.push('<text x="' + x_right + '" y="' + title_y + '" text-anchor="end" font-family="Arial,sans-serif" font-size="9" fill="' + SAI2_LOST_COL + '">Predicted junction usage (0-1)</text>');
+    }
     if (is_alt) {
-      var leg_y = y_top - 5;
+      var leg_y = title_y;
       var leg_ly = leg_y - 3;
       var leg_items = [
-        { x: 162, col: '#c53030', dash: '', lbl: 'Gain' },
-        { x: 214, col: '#0f766e', dash: '', lbl: 'Alt gain' },
-        { x: 280, col: '#2b6cb0', dash: '', lbl: 'Canonical' },
-        { x: 354, col: '#64748b', dash: ' stroke-dasharray="4,2"', lbl: 'Lost \u0394' },
-        { x: 414, col: '#cbd5e1', dash: ' stroke-dasharray="3,2"', lbl: 'Unscored' }
+        { x: 162, col: SAI2_GAIN_COL, dash: '', lbl: 'Gain' },
+        { x: 214, col: SAI2_ALT_GAIN_COL, dash: '', lbl: 'Alt gain' },
+        { x: 280, col: SAI2_MUT_COL, dash: '', lbl: 'Canonical' },
+        { x: 354, col: SAI2_LOST_COL, dash: ' stroke-dasharray="4,2"', lbl: 'Lost' },
+        { x: 402, col: SAI2_UNM_COL, dash: ' stroke-dasharray="3,2"', lbl: 'Unscored' }
       ];
       for (var lg = 0; lg < leg_items.length; lg++) {
         var li_it = leg_items[lg];
         svg_parts.push('<line x1="' + li_it.x + '" y1="' + leg_ly + '" x2="' + (li_it.x + 14) + '" y2="' + leg_ly + '" stroke="' + li_it.col + '" stroke-width="1.8"' + li_it.dash + '/>');
-        svg_parts.push('<text x="' + (li_it.x + 17) + '" y="' + leg_y + '" font-family="Arial,sans-serif" font-size="8.5" fill="#475569">' + li_it.lbl + '</text>');
+        svg_parts.push('<text x="' + (li_it.x + 17) + '" y="' + leg_y + '" font-family="Arial,sans-serif" font-size="8.5" fill="' + SAI2_LOST_TXT_COL + '">' + li_it.lbl + '</text>');
       }
-      svg_parts.push('<text x="' + x_right + '" y="' + leg_y + '" text-anchor="end" font-family="Arial,sans-serif" font-size="9" fill="#64748b">Predicted junction usage (0-1)</text>');
     }
     svg_parts.push('<line x1="' + x_left + '" y1="' + y_top + '" x2="' + x_left + '" y2="' + y_base + '" stroke="#cccccc" stroke-width="1" shape-rendering="crispEdges"/>');
     svg_parts.push('<line x1="' + x_left + '" y1="' + y_base + '" x2="' + x_right + '" y2="' + y_base + '" stroke="#bbbbbb" stroke-width="1" shape-rendering="crispEdges"/>');
@@ -3491,7 +3726,7 @@ function render_spliceai2_sashimi() {
         var pseudo_h = Math.max(0.28, Math.min(1.0, pseudo_score)) * EXON_H;
         var y_pseudo_top = y_base - pseudo_h;
         if (is_vis_ex) {
-          var pseudo_col = is_alt ? EXT_RED : '#718096';
+          var pseudo_col = is_alt ? EXT_RED : SAI2_WT_COL;
           var pe_bp = (typeof exon.bp === 'number' && exon.bp > 0) ? exon.bp : (exon.end - exon.start + 1);
           var pseudo_tip = sai2_esc_html(
             'Cryptic exon: ' + data.chrom + ':' + exon.start.toLocaleString() + '\u2013' + exon.end.toLocaleString()
@@ -3571,7 +3806,7 @@ function render_spliceai2_sashimi() {
             'Exon ' + exon.num + ' truncation (' + tr.bp + ' bp): ' + data.chrom + ':' + tr.start.toLocaleString() + '\u2013' + tr.end.toLocaleString()
           );
           svg_parts.push('<g class="sai2-only-active sai2-interactive" style="display:none;" data-oids="' + sai2_esc_html(tr.oid || '') + '" data-tip="' + tr_tip + '">');
-          svg_parts.push('<rect x="' + t_left.toFixed(2) + '" y="' + y_rect_top.toFixed(2) + '" width="' + (t_right - t_left).toFixed(2) + '" height="' + ex_height.toFixed(2) + '" fill="#ffffff" fill-opacity="0.72" stroke="#0f766e" stroke-width="1.1" stroke-dasharray="3,2"/>');
+          svg_parts.push('<rect x="' + t_left.toFixed(2) + '" y="' + y_rect_top.toFixed(2) + '" width="' + (t_right - t_left).toFixed(2) + '" height="' + ex_height.toFixed(2) + '" fill="' + SAI2_PILL_BG + '" fill-opacity="0.72" stroke="' + SAI2_ALT_GAIN_COL + '" stroke-width="1.1" stroke-dasharray="3,2"/>');
           svg_parts.push('</g>');
         }
       }
@@ -3616,8 +3851,6 @@ function render_spliceai2_sashimi() {
       return { x: raw_x, y: y_base };
     }
 
-    var LOST_COL = '#64748b';
-    var LOST_TXT_COL = '#475569';
     var min_delta = (typeof data.minDelta === 'number' && data.minDelta > 0) ? data.minDelta : 0.10;
     var jxns = is_alt ? sai2_state.alt_jxns : sai2_state.ref_jxns;
     var placed_boxes = [];
@@ -3640,7 +3873,6 @@ function render_spliceai2_sashimi() {
         is_ghost ||
         (is_loss_jxn && (score_val < 0.03 || (score_val <= 0.05 && (jxn.ref || 0) >= 0.50)))
       );
-      var is_partial_loss = is_loss_jxn && !is_complete_loss;
       var sw_num = is_unm ? 1.15 : (is_complete_loss ? 1.8 : (1.3 + 2.6 * Math.pow(Math.max(0.05, score_val), 2.1)));
       var sw_str = sw_num.toFixed(2);
       var anc_d = resolve_corner_anchor(jxn.d, sw_num, jxn.oid);
@@ -3667,7 +3899,7 @@ function render_spliceai2_sashimi() {
       }
       apex_y = Math.max(y_top + 4, apex_y);
       var cy = (apex_y - 0.125 * (y1 + y2)) / 0.75;
-      var col = is_unm ? '#cbd5e1' : (is_complete_loss ? LOST_COL : (is_alt ? (jxn.col || base_col) : base_col));
+      var col = is_unm ? SAI2_UNM_COL : (is_complete_loss ? SAI2_LOST_COL : (is_alt ? (jxn.col || base_col) : base_col));
 
       var delta_txt;
       var est_d = (is_alt && !has_num_delta && typeof jxn.ref === 'number' && !isNaN(jxn.ref)) ? (score_val - jxn.ref) : null;
@@ -3706,66 +3938,22 @@ function render_spliceai2_sashimi() {
         continue;
       }
       var vis_w = Math.min(x_right, px2) - Math.max(x_left, px1);
-      var is_changed_arc = is_alt && has_num_delta && Math.abs(jxn.delta) > 0.01;
-      if (vis_w < 36 || (!is_changed_arc && !is_complete_loss && vis_w < 44)) {
-        continue;
-      }
-
-      var plain_txt;
-      var pill_html;
-      var pill_bg = '#ffffff';
-      var pill_txt_col = col;
-      var pill_border = '';
-      if (is_complete_loss) {
-        if (has_num_delta) {
-          plain_txt = (jxn.delta >= 0 ? '+' : '') + jxn.delta.toFixed(2);
-        }
-        else if (est_d !== null) {
-          plain_txt = (est_d >= 0 ? '+' : '') + est_d.toFixed(2);
-        }
-        else {
-          plain_txt = 'ALT ' + score_val.toFixed(2);
-        }
-        pill_html = sai2_esc_html(plain_txt);
-        pill_bg = '#f8fafc';
-        pill_txt_col = LOST_TXT_COL;
-        pill_border = ' stroke="' + LOST_COL + '" stroke-width="0.7" stroke-opacity="0.7" shape-rendering="crispEdges"';
-      }
-      else if (is_partial_loss) {
-        var score_str = score_val.toFixed(2);
-        var delta_part = ' (' + jxn.delta.toFixed(2) + ')';
-        var dual_plain = score_str + delta_part;
-        var dual_half_w = Math.max(12, Math.round(dual_plain.length * 2.85 + 2));
-        if (vis_w >= Math.max(92, dual_half_w * 2 + 6)) {
-          plain_txt = dual_plain;
-          pill_html = '<tspan fill="' + col + '">' + sai2_esc_html(score_str) + '</tspan><tspan fill="' + LOST_TXT_COL + '">' + sai2_esc_html(delta_part) + '</tspan>';
-        }
-        else {
-          plain_txt = score_str;
-          pill_html = sai2_esc_html(score_str);
-        }
-      }
-      else {
-        plain_txt = score_val.toFixed(2);
-        pill_html = sai2_esc_html(plain_txt);
-      }
-
-      var half_w = Math.max(12, Math.round(plain_txt.length * 2.85 + 2));
-      var rect_w = half_w * 2 - 2;
-      if (vis_w < Math.max(36, rect_w + 4)) {
+      var eff_delta = is_alt ? (has_num_delta ? jxn.delta : est_d) : null;
+      var pill_spec = build_sai2_arc_pill(score_val, eff_delta, is_alt, is_complete_loss, col, vis_w);
+      if (!pill_spec) {
         continue;
       }
 
       label_candidates.push({
-        priority: (is_alt && has_num_delta && jxn.delta > 0) ? 1 : 2,
+        priority: (is_alt && eff_delta !== null && eff_delta > 0) ? 1 : 2,
         px1: px1, y1: y1, px2: px2, y2: y2, cy: cy,
         tPref: jxn.tPref || 0.50,
-        pillHtml: pill_html,
-        pillBg: pill_bg,
-        col: pill_txt_col,
-        halfW: half_w,
-        rectW: rect_w,
-        borderAttr: pill_border,
+        pillHtml: pill_spec.pillHtml,
+        pillBg: pill_spec.pillBg,
+        col: pill_spec.col,
+        halfW: pill_spec.halfW,
+        rectW: pill_spec.rectW,
+        borderAttr: pill_spec.borderAttr,
         oid: oid_attr,
         tip: tip
       });
@@ -3794,10 +3982,17 @@ function render_spliceai2_sashimi() {
         var chosen = null;
         for (var tc = 0; tc < t_cands.length; tc++) {
           var pt = sai2_bezier_pt(cand.px1, cand.y1, cand.px1, cand.cy, cand.px2, cand.cy, cand.px2, cand.y2, t_cands[tc]);
-          if (pt.x < x_left + edge_pad || pt.x > x_right - edge_pad || pt.y < y_top + 6 || pt.y > y_base - 8) {
+          if (pt.x < x_left + edge_pad || pt.x > x_right - edge_pad || pt.y < y_top + SAI2_PILL_TOP_PAD || pt.y > y_base - SAI2_PILL_BOT_PAD) {
             continue;
           }
-          var box = { x1: pt.x - cand.halfW, y1: pt.y - 6.5, x2: pt.x + cand.halfW, y2: pt.y + 6.5, cx: pt.x, cy: pt.y };
+          var box = {
+            x1: pt.x - cand.halfW,
+            y1: pt.y - SAI2_PILL_COLLIDE_HALF_H,
+            x2: pt.x + cand.halfW,
+            y2: pt.y + SAI2_PILL_COLLIDE_HALF_H,
+            cx: pt.x,
+            cy: pt.y
+          };
           var overlaps = false;
           for (var pb = 0; pb < placed_boxes.length; pb++) {
             if (sai2_boxes_overlap(box, placed_boxes[pb])) {
@@ -3830,20 +4025,21 @@ function render_spliceai2_sashimi() {
       var lbl = label_queue[li];
       var box_l = lbl.box;
       svg_parts.push('<g class="sai2-arc-grp sai2-interactive" data-oids="' + lbl.oid + '" data-tip="' + lbl.tip + '">');
-      svg_parts.push('<rect x="' + (box_l.cx - lbl.rectW * 0.5).toFixed(1) + '" y="' + (box_l.cy - 6).toFixed(1) + '" width="' + lbl.rectW + '" height="12" rx="0" fill="' + lbl.pillBg + '" fill-opacity="0.96"' + lbl.borderAttr + '/>');
-      svg_parts.push('<text x="' + box_l.cx.toFixed(1) + '" y="' + (box_l.cy + 3.2).toFixed(1) + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="9.5" font-weight="700" fill="' + lbl.col + '">' + lbl.html + '</text>');
+      svg_parts.push('<rect x="' + (box_l.cx - lbl.rectW * 0.5).toFixed(1) + '" y="' + (box_l.cy - SAI2_PILL_H * 0.5).toFixed(1) + '" width="' + lbl.rectW + '" height="' + SAI2_PILL_H + '" rx="' + SAI2_PILL_RX + '" fill="' + lbl.pillBg + '" fill-opacity="0.96"' + lbl.borderAttr + '/>');
+      svg_parts.push('<text x="' + box_l.cx.toFixed(1) + '" y="' + (box_l.cy + SAI2_PILL_TEXT_DY).toFixed(1) + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="' + SAI2_PILL_FONT_SIZE + '" font-weight="700" fill="' + lbl.col + '">' + lbl.html + '</text>');
       svg_parts.push('</g>');
     }
   }
 
-  draw_track(122, 88, true);
-  draw_track(227, 84, false);
+  // Row 1: Wild-Type (REF), Row 2: Mutant (ALT) (consistent with SpliceAI-visual v1)
+  draw_track(SAI2_WT_Y_BASE, SAI2_WT_LANE_H, false);
+  draw_track(SAI2_MUT_Y_BASE, SAI2_MUT_LANE_H, true);
 
-  // 1D Sites (ALT) track: strict 0.0-1.0 Y-axis for real TSV 1D scores only
-  var s_base = 292;
-  var s_height = 42;
-  var s_top = s_base - s_height;
-  var s_hdr_y = s_top - 6;
+  // Row 3: 1D Sites (ALT) track: strict 0.0-1.0 Y-axis for real TSV 1D scores only
+  var s_base = SAI2_1D_Y_BASE;
+  var s_height = SAI2_1D_H;
+  var s_top = SAI2_1D_Y_TOP;
+  var s_hdr_y = SAI2_1D_HDR_Y;
   svg_parts.push('<line x1="' + x_left + '" y1="' + s_top + '" x2="' + x_left + '" y2="' + s_base + '" stroke="#333333" stroke-width="1" shape-rendering="crispEdges"/>');
   svg_parts.push('<line x1="' + x_left + '" y1="' + s_base + '" x2="' + x_right + '" y2="' + s_base + '" stroke="#bbbbbb" stroke-width="1" shape-rendering="crispEdges"/>');
   var ticks_1d = [0.0, 0.5, 1.0];
@@ -3873,7 +4069,7 @@ function render_spliceai2_sashimi() {
       var unm_tip = sai2_esc_html(unm_name + ' (Exon ' + site.exon + ', ' + data.chrom + ':' + site.pos.toLocaleString() + ') - Not in Top-3 1D \u0394 (unscored in TSV)');
       svg_parts.push('<g class="sai2-arc-grp sai2-interactive" data-oids="' + oids_attr + '" data-tip="' + unm_tip + '">');
       svg_parts.push('<rect x="' + (sx - 5).toFixed(1) + '" y="' + (s_base - 2) + '" width="10" height="10" fill="transparent"/>');
-      svg_parts.push('<line x1="' + sx.toFixed(1) + '" y1="' + s_base + '" x2="' + sx.toFixed(1) + '" y2="' + (s_base + 4.5) + '" stroke="#94a3b8" stroke-width="1.6"/>');
+      svg_parts.push('<line x1="' + sx.toFixed(1) + '" y1="' + s_base + '" x2="' + sx.toFixed(1) + '" y2="' + (s_base + SAI2_1D_UNM_TICK_H) + '" stroke="#94a3b8" stroke-width="1.6"/>');
       svg_parts.push('</g>');
       continue;
     }
@@ -3891,14 +4087,14 @@ function render_spliceai2_sashimi() {
     var is_abolished = delta_val <= -0.05 && (site.alt < 0.03 || (site.alt <= 0.05 && site.ref >= 0.50));
     var has_alt_bar = !is_abolished && site.alt >= 0.03;
     if (Math.abs(delta_val) >= 0.05) {
-      var wt_x = has_alt_bar ? (sx - 2.5) : sx;
+      var wt_x = has_alt_bar ? (sx - SAI2_1D_WT_SHIFT_X) : sx;
       var wt_y = s_base - site.ref * s_height;
       svg_parts.push('<line x1="' + wt_x.toFixed(1) + '" y1="' + s_base + '" x2="' + wt_x.toFixed(1) + '" y2="' + wt_y.toFixed(1) + '" stroke="' + site_col + '" stroke-opacity="0.65" stroke-width="1.6" stroke-dasharray="2.5,2"/>');
       svg_parts.push('<line x1="' + (wt_x - 2.2).toFixed(1) + '" y1="' + wt_y.toFixed(1) + '" x2="' + (wt_x + 2.2).toFixed(1) + '" y2="' + wt_y.toFixed(1) + '" stroke="' + site_col + '" stroke-opacity="0.75" stroke-width="1.4"/>');
     }
     if (is_abolished) {
       // hollow circle at 0.0 makes complete or near-complete splice-site abolition unmistakable
-      svg_parts.push('<circle cx="' + sx.toFixed(1) + '" cy="' + (s_base - 2).toFixed(1) + '" r="2.6" fill="#ffffff" stroke="' + site_col + '" stroke-width="1.6"/>');
+      svg_parts.push('<circle cx="' + sx.toFixed(1) + '" cy="' + (s_base - SAI2_1D_ABOLISHED_CY_OFFSET).toFixed(1) + '" r="' + SAI2_1D_ABOLISHED_R + '" fill="' + SAI2_PILL_BG + '" stroke="' + site_col + '" stroke-width="1.6"/>');
     }
     else if (has_alt_bar) {
       svg_parts.push('<line x1="' + sx.toFixed(1) + '" y1="' + s_base + '" x2="' + sx.toFixed(1) + '" y2="' + (s_base - site.alt * s_height).toFixed(1) + '" stroke="' + site_col + '" stroke-width="2.2"/>');
@@ -3908,7 +4104,7 @@ function render_spliceai2_sashimi() {
   svg_parts.push('</g>');
 
   // bottom RefSeq gene model track (backbone spans all local exons so intronic zooms stay anchored)
-  var gene_y = 322;
+  var gene_y = SAI2_GENE_Y;
   if (all_exons.length) {
     var exon_px = [];
     for (var gi = 0; gi < all_exons.length; gi++) {
@@ -3976,14 +4172,14 @@ function render_spliceai2_sashimi() {
           }
         }
         if (!near_break) {
-          svg_parts.push('<polyline points="' + (cx - 3.5 * dir).toFixed(1) + ',' + (gene_y - 3) + ' ' + cx.toFixed(1) + ',' + gene_y + ' ' + (cx - 3.5 * dir).toFixed(1) + ',' + (gene_y + 3) + '" fill="none" stroke="#475569" stroke-width="1.2"/>');
+          svg_parts.push('<polyline points="' + (cx - 3.5 * dir).toFixed(1) + ',' + (gene_y - 3) + ' ' + cx.toFixed(1) + ',' + gene_y + ' ' + (cx - 3.5 * dir).toFixed(1) + ',' + (gene_y + 3) + '" fill="none" stroke="' + SAI2_LOST_TXT_COL + '" stroke-width="1.2"/>');
         }
       }
     }
 
     for (var bl_i = 0; bl_i < break_labels.length; bl_i++) {
       var bl = break_labels[bl_i];
-      svg_parts.push('<rect x="' + (bl.mx - 27).toFixed(1) + '" y="' + (gene_y - 7) + '" width="54" height="14" fill="#ffffff"/>');
+      svg_parts.push('<rect x="' + (bl.mx - 27).toFixed(1) + '" y="' + (gene_y - 7) + '" width="54" height="14" fill="' + SAI2_PILL_BG + '"/>');
       svg_parts.push('<text x="' + bl.mx.toFixed(1) + '" y="' + (gene_y + 3.5) + '" text-anchor="middle" font-family="Consolas,monospace" font-size="10" fill="#666666">// ' + bl.kb + 'kb</text>');
     }
 
@@ -3996,11 +4192,11 @@ function render_spliceai2_sashimi() {
       if (item.exon.pseudo) {
         var pe_bot_tip = sai2_esc_html('Cryptic exon: ' + data.chrom + ':' + item.exon.start.toLocaleString() + '-' + item.exon.end.toLocaleString());
         svg_parts.push('<g class="sai2-arc-grp sai2-interactive" data-oids="' + sai2_esc_html(item.exon.oid || '') + '" data-tip="' + pe_bot_tip + '">');
-        svg_parts.push('<rect x="' + item.l.toFixed(1) + '" y="' + (gene_y - 6) + '" width="' + gw.toFixed(1) + '" height="12" fill="#fff5f5" stroke="' + EXT_RED + '" stroke-width="1.4" stroke-dasharray="3,2"/>');
+        svg_parts.push('<rect x="' + item.l.toFixed(1) + '" y="' + (gene_y - SAI2_GENE_PE_H * 0.5) + '" width="' + gw.toFixed(1) + '" height="' + SAI2_GENE_PE_H + '" fill="#fff5f5" stroke="' + EXT_RED + '" stroke-width="1.4" stroke-dasharray="3,2"/>');
         svg_parts.push('</g>');
       }
       else {
-        var eh = item.exon.cds ? 13 : 7;
+        var eh = item.exon.cds ? SAI2_GENE_CDS_H : SAI2_GENE_UTR_H;
         var g_ex_oids = get_sai2_exon_oids(item.exon);
         if (g_ex_oids.length) {
           var g_ex_tip = sai2_esc_html('Exon ' + item.exon.num + ' (' + data.chrom + ':' + item.exon.start.toLocaleString() + '-' + item.exon.end.toLocaleString() + ')');
@@ -4034,7 +4230,7 @@ function render_spliceai2_sashimi() {
       if (l_item.exon.pseudo) {
         var pe_lbl_tip = sai2_esc_html('Cryptic exon: ' + data.chrom + ':' + l_item.exon.start.toLocaleString() + '-' + l_item.exon.end.toLocaleString());
         svg_parts.push('<g class="sai2-arc-grp sai2-interactive" data-oids="' + sai2_esc_html(l_item.exon.oid || '') + '" data-tip="' + pe_lbl_tip + '">');
-        svg_parts.push('<text x="' + vis_cx.toFixed(1) + '" y="' + (gene_y + 21) + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="10.5" font-weight="700" fill="' + EXT_RED + '">Pseudo-exon</text>');
+        svg_parts.push('<text x="' + vis_cx.toFixed(1) + '" y="' + SAI2_GENE_LBL_Y + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="10.5" font-weight="700" fill="' + EXT_RED + '">Pseudo-exon</text>');
         svg_parts.push('</g>');
       }
       else {
@@ -4042,10 +4238,10 @@ function render_spliceai2_sashimi() {
         var lbl_text = compact_ex ? ('Ex' + l_item.exon.num) : ('Exon ' + l_item.exon.num);
         if (lbl_oids.length) {
           var lbl_tip = sai2_esc_html('Exon ' + l_item.exon.num + ' (' + data.chrom + ':' + l_item.exon.start.toLocaleString() + '-' + l_item.exon.end.toLocaleString() + ')');
-          svg_parts.push('<text class="sai2-interactive" x="' + vis_cx.toFixed(1) + '" y="' + (gene_y + 21) + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="' + (compact_ex ? 10 : 11) + '" fill="#222222" data-oids="' + sai2_esc_html(lbl_oids.join(',')) + '" data-tip="' + lbl_tip + '">' + lbl_text + '</text>');
+          svg_parts.push('<text class="sai2-interactive" x="' + vis_cx.toFixed(1) + '" y="' + SAI2_GENE_LBL_Y + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="' + (compact_ex ? 10 : 11) + '" fill="#222222" data-oids="' + sai2_esc_html(lbl_oids.join(',')) + '" data-tip="' + lbl_tip + '">' + lbl_text + '</text>');
         }
         else {
-          svg_parts.push('<text x="' + vis_cx.toFixed(1) + '" y="' + (gene_y + 21) + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="' + (compact_ex ? 10 : 11) + '" fill="#222222">' + lbl_text + '</text>');
+          svg_parts.push('<text x="' + vis_cx.toFixed(1) + '" y="' + SAI2_GENE_LBL_Y + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="' + (compact_ex ? 10 : 11) + '" fill="#222222">' + lbl_text + '</text>');
         }
       }
     }
@@ -4323,6 +4519,7 @@ function render_sai2_seq_track(state, x_of, g_min, g_max, is_compressed, svg_par
   }
 
   // quiet compressed-gap bands for compressed introns adjacent to base-resolution segments
+  var seq_inner_h = SAI2_SEQ_H - 2;
   var comp_segs = seq_layout.compressed || [];
   for (var ci = 0; ci < comp_segs.length; ci++) {
     var cseg = comp_segs[ci];
@@ -4331,7 +4528,7 @@ function render_sai2_seq_track(state, x_of, g_min, g_max, is_compressed, svg_par
     var cl = Math.min(cx1, cx2) + 4;
     var cr = Math.max(cx1, cx2) - 4;
     if (cr - cl >= 2) {
-      svg_parts.push('<rect x="' + cl.toFixed(1) + '" y="' + (SAI2_SEQ_Y_TOP + 1) + '" width="' + (cr - cl).toFixed(1) + '" height="16" fill="#f1f5f9"/>');
+      svg_parts.push('<rect x="' + cl.toFixed(1) + '" y="' + (SAI2_SEQ_Y_TOP + 1) + '" width="' + (cr - cl).toFixed(1) + '" height="' + seq_inner_h + '" fill="#f1f5f9"/>');
       if (cr - cl >= 22) {
         svg_parts.push('<text x="' + ((cl + cr) * 0.5).toFixed(1) + '" y="' + SAI2_SEQ_TEXT_Y + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="10" fill="#94a3b8" class="sai2-seq-base">\u00b7\u00b7\u00b7</text>');
       }
@@ -4352,9 +4549,9 @@ function render_sai2_seq_track(state, x_of, g_min, g_max, is_compressed, svg_par
     if (var_info.kind === 'snv') {
       for (var vs = 0; vs < eligible.length; vs++) {
         if (eligible[vs].s <= var_start && var_start <= eligible[vs].e) {
-          var cell_w = Math.max(7.5, Math.min(18, eligible[vs].pxPerBp));
+          var cell_w = Math.max(7.5, Math.min(SAI2_SEQ_H, eligible[vs].pxPerBp));
           var vx = x_of(var_start);
-          svg_parts.push('<g class="sai2-interactive" data-tip="' + var_tip + '"><rect x="' + (vx - cell_w * 0.5).toFixed(1) + '" y="' + (SAI2_SEQ_Y_TOP + 1) + '" width="' + cell_w.toFixed(1) + '" height="16" rx="1.5" fill="#fee2e2" stroke="#c53030" stroke-width="0.9"/></g>');
+          svg_parts.push('<g class="sai2-interactive" data-tip="' + var_tip + '"><rect x="' + (vx - cell_w * 0.5).toFixed(1) + '" y="' + (SAI2_SEQ_Y_TOP + 1) + '" width="' + cell_w.toFixed(1) + '" height="' + seq_inner_h + '" rx="1.5" fill="#fee2e2" stroke="' + SAI2_GAIN_COL + '" stroke-width="0.9"/></g>');
           var_overlay = { kind: 'snv', ax: vx };
           break;
         }
@@ -4372,7 +4569,7 @@ function render_sai2_seq_track(state, x_of, g_min, g_max, is_compressed, svg_par
           var d_half = Math.max(3.75, Math.min(9, eligible[vd].pxPerBp * 0.5));
           var dl = Math.min(dx1, dx2) - d_half;
           var dr = Math.max(dx1, dx2) + d_half;
-          svg_parts.push('<g class="sai2-interactive" data-tip="' + var_tip + '"><rect x="' + dl.toFixed(1) + '" y="' + (SAI2_SEQ_Y_TOP + 1) + '" width="' + (dr - dl).toFixed(1) + '" height="16" rx="1.5" fill="#fee2e2" stroke="#c53030" stroke-width="0.9"/></g>');
+          svg_parts.push('<g class="sai2-interactive" data-tip="' + var_tip + '"><rect x="' + dl.toFixed(1) + '" y="' + (SAI2_SEQ_Y_TOP + 1) + '" width="' + (dr - dl).toFixed(1) + '" height="' + seq_inner_h + '" rx="1.5" fill="#fee2e2" stroke="' + SAI2_GAIN_COL + '" stroke-width="0.9"/></g>');
           var_overlay = { kind: 'del', l: dl, r: dr, ax: (dl + dr) * 0.5 };
           break;
         }
@@ -4397,7 +4594,7 @@ function render_sai2_seq_track(state, x_of, g_min, g_max, is_compressed, svg_par
           var c_half = Math.max(3.75, Math.min(9, eligible[vc].pxPerBp * 0.5));
           var c_l = Math.min(cx_a, cx_b) - c_half;
           var c_r = Math.max(cx_a, cx_b) + c_half;
-          svg_parts.push('<g class="sai2-interactive" data-tip="' + var_tip + '"><rect x="' + c_l.toFixed(1) + '" y="' + (SAI2_SEQ_Y_TOP + 1) + '" width="' + (c_r - c_l).toFixed(1) + '" height="16" rx="1.5" fill="#fee2e2" stroke="#c53030" stroke-width="0.9"/></g>');
+          svg_parts.push('<g class="sai2-interactive" data-tip="' + var_tip + '"><rect x="' + c_l.toFixed(1) + '" y="' + (SAI2_SEQ_Y_TOP + 1) + '" width="' + (c_r - c_l).toFixed(1) + '" height="' + seq_inner_h + '" rx="1.5" fill="#fee2e2" stroke="' + SAI2_GAIN_COL + '" stroke-width="0.9"/></g>');
           var_overlay = { kind: 'complex', ax: (c_l + c_r) * 0.5 };
           break;
         }
@@ -4434,14 +4631,16 @@ function render_sai2_seq_track(state, x_of, g_min, g_max, is_compressed, svg_par
   // draw deletion strikethrough, insertion caret, and oriented ALT indicator row (y=383, inside clipPath)
   if (var_info && var_overlay) {
     if (var_overlay.kind === 'del') {
-      svg_parts.push('<line x1="' + (var_overlay.l + 1).toFixed(1) + '" y1="363" x2="' + (var_overlay.r - 1).toFixed(1) + '" y2="363" stroke="#c53030" stroke-width="1.2" class="sai2-seq-base"/>');
+      svg_parts.push('<line x1="' + (var_overlay.l + 1).toFixed(1) + '" y1="' + SAI2_SEQ_MID_Y + '" x2="' + (var_overlay.r - 1).toFixed(1) + '" y2="' + SAI2_SEQ_MID_Y + '" stroke="' + SAI2_GAIN_COL + '" stroke-width="1.2" class="sai2-seq-base"/>');
     }
     else if (var_overlay.kind === 'ins') {
+      var caret_y1 = SAI2_SEQ_Y_TOP + SAI2_SEQ_CARET_PAD;
+      var caret_y2 = SAI2_SEQ_Y_BOT - SAI2_SEQ_CARET_PAD;
       svg_parts.push('<g class="sai2-interactive" data-tip="' + var_tip + '">');
-      svg_parts.push('<rect x="' + (var_overlay.ax - 4).toFixed(1) + '" y="' + SAI2_SEQ_Y_TOP + '" width="8" height="18" fill="transparent"/>');
-      svg_parts.push('<line x1="' + var_overlay.ax.toFixed(1) + '" y1="354.5" x2="' + var_overlay.ax.toFixed(1) + '" y2="371.5" stroke="#c53030" stroke-width="1.6"/>');
-      svg_parts.push('<line x1="' + (var_overlay.ax - 2.5).toFixed(1) + '" y1="354.5" x2="' + (var_overlay.ax + 2.5).toFixed(1) + '" y2="354.5" stroke="#c53030" stroke-width="1.4"/>');
-      svg_parts.push('<line x1="' + (var_overlay.ax - 2.5).toFixed(1) + '" y1="371.5" x2="' + (var_overlay.ax + 2.5).toFixed(1) + '" y2="371.5" stroke="#c53030" stroke-width="1.4"/>');
+      svg_parts.push('<rect x="' + (var_overlay.ax - 4).toFixed(1) + '" y="' + SAI2_SEQ_Y_TOP + '" width="8" height="' + SAI2_SEQ_H + '" fill="transparent"/>');
+      svg_parts.push('<line x1="' + var_overlay.ax.toFixed(1) + '" y1="' + caret_y1 + '" x2="' + var_overlay.ax.toFixed(1) + '" y2="' + caret_y2 + '" stroke="' + SAI2_GAIN_COL + '" stroke-width="1.6"/>');
+      svg_parts.push('<line x1="' + (var_overlay.ax - 2.5).toFixed(1) + '" y1="' + caret_y1 + '" x2="' + (var_overlay.ax + 2.5).toFixed(1) + '" y2="' + caret_y1 + '" stroke="' + SAI2_GAIN_COL + '" stroke-width="1.4"/>');
+      svg_parts.push('<line x1="' + (var_overlay.ax - 2.5).toFixed(1) + '" y1="' + caret_y2 + '" x2="' + (var_overlay.ax + 2.5).toFixed(1) + '" y2="' + caret_y2 + '" stroke="' + SAI2_GAIN_COL + '" stroke-width="1.4"/>');
       svg_parts.push('</g>');
     }
     var alt_x = Math.max(x_left + 22, Math.min(x_right - 22, var_overlay.ax));

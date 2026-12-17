@@ -326,37 +326,6 @@ a :hover,.a_like :hover {
 .sai2-alert-score.sai2-alert-score-low {
     color: #92400e !important;
 }
-#spliceai2_summary_table {
-    margin: 14px auto 8px !important;
-    border: 1px solid #cbd5e1 !important;
-    border-left: 5px solid #2196F3 !important;
-    background-color: #ffffff;
-}
-#spliceai2_summary_table thead th {
-    background-color: #f4f6f8 !important;
-    border-bottom: 1px solid #cbd5e1 !important;
-    padding: 6px 14px !important;
-    font-size: 13px;
-    color: #1e293b;
-}
-#spliceai2_summary_table tbody tr,
-#spliceai2_summary_table tbody td {
-    background-color: #ffffff !important;
-}
-#spliceai2_summary_table tbody td {
-    padding: 8px 14px !important;
-    vertical-align: middle !important;
-    font-size: 13.5px;
-}
-#spliceai2_summary_val {
-    font-size: 15px;
-    font-weight: 700;
-}
-#spliceai2_top1d_val {
-    font-size: 12.5px;
-    font-weight: 400;
-    color: #475569;
-}
 #spliceai2_raw_scores {
     margin-top: 12px;
 }
