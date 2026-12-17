@@ -3752,7 +3752,7 @@ function render_spliceai2_sashimi() {
         var ex_len = exon.end - exon.start + 1;
         var ex_tip = 'Exon ' + exon.num + ' (' + data.chrom + ':' + exon.start.toLocaleString() + '-' + exon.end.toLocaleString() + ', ' + ex_len + ' bp)';
         if (is_alt && typeof exon.altScale === 'number' && exon.altScale < 1.0) {
-          ex_tip += ' - reduced ALT height (estimated linear retention from TSV junction scores, not RNA-seq coverage)';
+          ex_tip += ' - reduced ALT height (estimated from junction scores, not RNA-seq coverage)';
         }
         svg_parts.push('<rect class="sai2-canon-exon sai2-interactive" x="' + px_left.toFixed(2) + '" y="' + y_rect_top.toFixed(2) + '" width="' + (px_right - px_left).toFixed(2) + '" height="' + ex_height.toFixed(2) + '" fill="' + base_col + '" fill-opacity="0.80" stroke="' + base_col + '" stroke-opacity="0" stroke-width="1.2"' + skip_attr + ex_oids_attr + ' data-tip="' + sai2_esc_html(ex_tip) + '"/>');
       }
