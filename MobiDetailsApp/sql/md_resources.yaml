@@ -1067,7 +1067,8 @@ caddPhredThresholds:
   'pph2_hvar_mid': 0.447
   'popeve_mid': -4.617
   'popeve_max': -5.056
-  'promoterai': 0.5
+  'promoterai_mid': 0.1
+  'promoterai_max': 0.5
   'provean': -2.5
   'remm_lp': 0.924
   'remm_p': 0.961
