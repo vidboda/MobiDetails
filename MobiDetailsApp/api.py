@@ -1492,7 +1492,8 @@ def variant(variant_id=None, caller='browser', api_key=None):
                             internal_data['noMatch']['promoterai'] = "{0} {1}".format(record, md_utilities.external_tools['PromoterAI']['version'])
                         else:
                             external_data['nonCodingPredictions']['promoterai'] = format(float(record[int(md_utilities.external_tools['PromoterAI']['raw_col'])]), '.2f')
-                            internal_data['nonCodingPredictions']['promoteraiColor'] = md_utilities.get_preditor_single_threshold_color(abs(float(external_data['nonCodingPredictions']['promoterai'])), 'promoterai')
+                            # internal_data['nonCodingPredictions']['promoteraiColor'] = md_utilities.get_preditor_single_threshold_color(abs(float(external_data['nonCodingPredictions']['promoterai'])), 'promoterai')
+                            internal_data['nonCodingPredictions']['promoteraiColor'] = md_utilities.get_preditor_double_threshold_color(float(external_data['nonCodingPredictions']['promoterai']), 'promoterai_mid', 'promoterai_max')
 
 
 
@@ -2715,8 +2716,8 @@ def api_variant_g_create(variant_ghgvs=None, gene_hgnc=None, caller='browser', a
                                 except Exception:
                                     flash(
                                         """
-                                        This variant may not map on a coding transcript. Currently, Mobidetails does not handle variants on non-coding transcripts. Sorry for the inconvenience.
-                                        """,
+                                        There has been an unknown issue with the annotation of the variant via VariantValidator. Sorry for the inconvenience. The full VV data is: {}
+                                        """.format(vv_data),
                                         'w3-pale-red'
                                     )
                                 return redirect(url_for('md.index'), code=302)
@@ -3480,8 +3481,8 @@ def api_create_vcf_str(genome_version='hg38', vcf_str=None, caller='browser', ap
                     except Exception:
                         flash(
                             """
-                            This variant may not map on a coding transcript. Currently, Mobidetails does not handle variants on non-coding transcripts. Sorry for the inconvenience.
-                            """,
+                            There has been an unknown issue with the annotation of the variant via VariantValidator. Sorry for the inconvenience. The full VV data is: {}
+                            """.format(vv_data),
                             'w3-pale-red'
                         )
                     return redirect(url_for('md.index'), code=302)
