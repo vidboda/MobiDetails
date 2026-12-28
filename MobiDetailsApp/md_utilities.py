@@ -223,9 +223,9 @@ local_files['spliceai_snvs']['abs_path'] = '{0}{1}'.format(
 local_files['spliceai_indels']['abs_path'] = '{0}{1}'.format(
     app_path, local_files['spliceai_indels']['rel_path']
 )
-local_files['spliceai2_folder']['abs_path'] = '{0}{1}'.format(
-    app_path, local_files['spliceai2_folder']['rel_path']
-)
+# local_files['spliceai2_folder']['abs_path'] = '{0}{1}'.format(
+#     app_path, local_files['spliceai2_folder']['rel_path']
+# )
 local_files['synmall']['abs_path'] = '{0}{1}'.format(
     app_path, local_files['synmall']['rel_path']
 )
@@ -817,10 +817,10 @@ def get_value_from_tabix_file(text, tabix_file, var, variant_features, db=None):
             text == 'MorfeeDB' or \
             text == 'ReMM' or \
             text == 'PromoterAI' or \
-            text == 'SpliceAI2Bed' or \
-            text == 'SpliceAI2' or \
             (re.search('MISTIC', tabix_file) and
                 var['chr'] == 'X'):
+        #  text == 'SpliceAI2Bed' or \
+        #     text == 'SpliceAI2' or \
         query = "chr{0}:{1}-{2}".format(var['chr'], var['pos'], var['pos'])
     try:
         records = tb.querys(query)
@@ -844,8 +844,8 @@ def get_value_from_tabix_file(text, tabix_file, var, variant_features, db=None):
             '[MobiDetails - Tabix Error]'
         )
         return 'Match failed in {}'.format(text)
-    if text == 'SpliceAI2Bed':
-        return len(list(records))
+    # if text == 'SpliceAI2Bed':
+    #     return len(list(records))
     i = 3
     if re.search(
             r'(dbNSFP|whole_genome_SNVs|dbscSNV|promoterAI|dbMTS|revel|MISTIC|CADD/hg38/v1\.7/gnomad.genomes\.r4\.0\.indel)',
@@ -856,8 +856,8 @@ def get_value_from_tabix_file(text, tabix_file, var, variant_features, db=None):
             text == 'AlphaGenome' or \
             text == 'MorfeeDB'or \
             text == 'NCBoost' or \
-            text == 'GPN-MSA' or \
-            text == 'SpliceAI2':
+            text == 'GPN-MSA':
+        # text == 'SpliceAI2':
         i -= 1
     if 'p_name' in variant_features and variant_features['p_name'] is not None:
         aa1, ppos, aa2 = decompose_missense(variant_features['p_name'])

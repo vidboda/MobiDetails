@@ -362,7 +362,7 @@ def variant(variant_id=None, caller='browser', api_key=None):
             'spliceai_DP_DL': None,
             'SPiP': None,
             'abSplice': {},
-            'spliceai2Summary': None,
+            # 'spliceai2Summary': None,
         },
         'miRNATargetSitesPredictions': {
             'mirandaCategory': None,
@@ -509,7 +509,7 @@ def variant(variant_id=None, caller='browser', api_key=None):
             'abSpliceMaxColor': None,
             'abspliceDNAHeader': [],
             'abspliceDNAValues': [],
-            'spliceai2SummaryColor': None,
+            # 'spliceai2SummaryColor': None,
         },
         'positions': {
             'metaDomeColor': None,
@@ -567,7 +567,7 @@ def variant(variant_id=None, caller='browser', api_key=None):
             'dbnsfp': None,
             'dbmts': None,
             'spliceai': None,
-            'spliceai2': None,
+            # 'spliceai2': None,
             'episignature': None,
             'mavedb': None,
             'morfeedb': None,
@@ -1672,44 +1672,44 @@ def variant(variant_id=None, caller='browser', api_key=None):
                                                 external_data['overallPredictions']['mpaScore'] = 6
                                                 external_data['overallPredictions']['mpaImpact'] = 'Low splice'
                         # SplceiAI2
-                        # first we check whether the variant has been scored, i.e. the position is present in the bedfile
-                        variant_type = 'snv' if variant_features['dna_type'] == 'substitution' else 'indel'
-                        isSpliceAI2Computed = md_utilities.get_value_from_tabix_file(
-                            'SpliceAI2Bed',
-                            "{0}{1}/spliceai2_covered.bed.gz".format(md_utilities.local_files['spliceai2_folder']['abs_path'], variant_type),
-                            var,
-                            variant_features,
-                            db
-                        )
-                        # print("isSpliceAI2Computed: {0}".format(isSpliceAI2Computed))
-                        if isinstance(isSpliceAI2Computed, int) and isSpliceAI2Computed > 0:
-                            # then we get the results from the tabix file
-                            # variant is snv or indel?
-                            spliceia2_file = "{0}{1}/chr{2}.filtered.tsv.bgz".format(md_utilities.local_files['spliceai2_folder']['abs_path'], variant_type, external_data['VCF']['chr'])
-                            record = md_utilities.get_value_from_tabix_file(
-                                'SpliceAI2',
-                                spliceia2_file,
-                                var,
-                                variant_features,
-                                db
-                            )
-                            # print("SpliceAI2 record: {0}".format(record))
-                            if isinstance(record, str):
-                                # no match means score == 0.0 (tsv files have been filtered out to gain space)
-                                external_data['splicingPredictions']['spliceai2Summary'] = 0.0
-                                internal_data['splicingPredictions']['spliceai2SummaryColor'] = md_utilities.get_splice_predictor_color(
-                                            'spliceai2',
-                                            0.0
-                                )
-                            else:
-                                external_data['splicingPredictions']['spliceai2Summary'] = record[md_utilities.external_tools['SpliceAI2']['summary_score_col']]
-                                internal_data['splicingPredictions']['spliceai2SummaryColor'] = md_utilities.get_splice_predictor_color(
-                                            'spliceai2',
-                                            float(external_data['splicingPredictions']['spliceai2Summary'])
-                                )
-                        else:
-                            # spliecai score undefined
-                            internal_data['noMatch']['Spliceai2'] = "Variant not scored by SpliceAI2"
+                        # # first we check whether the variant has been scored, i.e. the position is present in the bedfile
+                        # variant_type = 'snv' if variant_features['dna_type'] == 'substitution' else 'indel'
+                        # isSpliceAI2Computed = md_utilities.get_value_from_tabix_file(
+                        #     'SpliceAI2Bed',
+                        #     "{0}{1}/spliceai2_covered.bed.gz".format(md_utilities.local_files['spliceai2_folder']['abs_path'], variant_type),
+                        #     var,
+                        #     variant_features,
+                        #     db
+                        # )
+                        # # print("isSpliceAI2Computed: {0}".format(isSpliceAI2Computed))
+                        # if isinstance(isSpliceAI2Computed, int) and isSpliceAI2Computed > 0:
+                        #     # then we get the results from the tabix file
+                        #     # variant is snv or indel?
+                        #     spliceia2_file = "{0}{1}/chr{2}.filtered.tsv.bgz".format(md_utilities.local_files['spliceai2_folder']['abs_path'], variant_type, external_data['VCF']['chr'])
+                        #     record = md_utilities.get_value_from_tabix_file(
+                        #         'SpliceAI2',
+                        #         spliceia2_file,
+                        #         var,
+                        #         variant_features,
+                        #         db
+                        #     )
+                        #     # print("SpliceAI2 record: {0}".format(record))
+                        #     if isinstance(record, str):
+                        #         # no match means score == 0.0 (tsv files have been filtered out to gain space)
+                        #         external_data['splicingPredictions']['spliceai2Summary'] = 0.0
+                        #         internal_data['splicingPredictions']['spliceai2SummaryColor'] = md_utilities.get_splice_predictor_color(
+                        #                     'spliceai2',
+                        #                     0.0
+                        #         )
+                        #     else:
+                        #         external_data['splicingPredictions']['spliceai2Summary'] = record[md_utilities.external_tools['SpliceAI2']['summary_score_col']]
+                        #         internal_data['splicingPredictions']['spliceai2SummaryColor'] = md_utilities.get_splice_predictor_color(
+                        #                     'spliceai2',
+                        #                     float(external_data['splicingPredictions']['spliceai2Summary'])
+                        #         )
+                        # else:
+                        #     # spliecai score undefined
+                        #     internal_data['noMatch']['Spliceai2'] = "Variant not scored by SpliceAI2"
                     # AbSplice
                     # results are stored in a tabix file, on file per gene
                     # so we need to get the file and then the results - 49 tissus, 49 results

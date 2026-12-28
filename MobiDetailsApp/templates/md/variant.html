@@ -1203,9 +1203,9 @@
 			{# {% endif %} #}
 			{% if external_data.positions.DNAType != 'indel' or (internal_data.positions.insSize is not none and internal_data.positions.insSize < 2) %}
 				<!--dbscSNV / spliceAI / AbSplice Max-->
-				{{ section_subtitle('spliceai_subtitle', 'SpliceAI / AbSplice Max /SpliceAI2 Summary Scores') }}
+				{{ section_subtitle('spliceai_subtitle', 'SpliceAI / AbSplice Max') }}
 				{% if external_data.positions.DNAType != 'indel' %}
-					{{ content('This table presents <strong>SpliceAI raw delta scores (max distance: 50 bp, for academic users)</strong>, AbSplice and SpliceAI2 scores when available.<br /><span class="a_like" id="spliceai_show" onclick="content_toggle(\'spliceai_description\', \'spliceai_show\');">Show More...</span>') }}
+					{{ content('This table presents <strong>SpliceAI raw delta scores (max distance: 50 bp, for academic users)</strong> and AbSplice when available.<br /><span class="a_like" id="spliceai_show" onclick="content_toggle(\'spliceai_description\', \'spliceai_show\');">Show More...</span>') }}
                     {{ content_id('spliceai_description', 'You can also run spliceAI via the <a href="%s" target="_blank" rel="noopener noreferrer">spliceAIlookup API</a> using a distance of 500 bp, and get also raw delta scores. This may take a while especially for genes with multiple transcripts but may help you identify new deep intronic variants. This also gives the opportunity to get spliceAi scores for large insertions or deletions. <strong>Details on raw or masked delta scores are available <a href="https://github.com/Illumina/SpliceAI#frequently-asked-questions" target="_blank" rel="noopener noreferrer">here</a></strong>. While the authors state that masked scores are preferentially used for variant interprétation, raw scores (unmasked) seem to be more informative. <strong>You can get masked delta scores with a +/- 500 bp window with this <a href="%s%s-%s-%s-%s" target="_blank" rel="noopener noreferrer">link</a></strong>. For substitutions, a pre-computed score for AbSplice is diplayed when relevant. AbSplice associates SpliceAI, MMSplice and tissue-specific splice site annotations (SpliceMaps). The scores represent the probability that a given variant causes aberrant splicing in a given tissue.')|format(urls.spliceai_lookup, urls.spliceai_lookup_masked_link, external_data.VCF.chr, external_data.VCF.hg38.pos, external_data.VCF.hg38.ref, external_data.VCF.hg38.alt) }}
 				{% endif %}
 				{% if internal_data.splicingPredictions.spliceai_gene_symbol is not none %}
@@ -1260,10 +1260,10 @@
 							<tr>
 								<td class="w3-left-align"><a href="{{ urls.spliceai }}" target="_blank" title="Visit spliceAI" rel="noopener noreferrer">spliceAI</a>:</td>
 								<td class="w3-left-align">{{ internal_data.noMatch.spliceai }}</td>
-								<td class="w3-left-align"><em class="w3-small">Donor Loss, 0-1 (distance in bp), thresholds &ge; {{ "%s|%s|%s"|format(thresholds.spliceai_min, thresholds.spliceai_mid, thresholds.spliceai_max) }} for impact {{ external_data.splicingPredictions.spliceai2Summary }}</em></td>
+								<td class="w3-left-align"><em class="w3-small">Donor Loss, 0-1 (distance in bp), thresholds &ge; {{ "%s|%s|%s"|format(thresholds.spliceai_min, thresholds.spliceai_mid, thresholds.spliceai_max) }} for impact</em></td>
 							</tr>
 							{% endif %}
-                            {% if external_data.splicingPredictions.spliceai2Summary is not none %}
+                            {# {% if external_data.splicingPredictions.spliceai2Summary is not none %}
                             <tr id='spliceai_dg_50_tr'><!--spliceAI DG-->
 								<td class="w3-left-align"><a href="{{ urls.spliceai2 }}" target="_blank" title="Visit spliceAI2" rel="noopener noreferrer">spliceAI2</a> Summary Score:</td>
 								<td class="w3-left-align">{{ span_color(external_data.splicingPredictions.spliceai2Summary, internal_data.splicingPredictions.spliceai2SummaryColor) }}</td>
@@ -1275,7 +1275,7 @@
 								<td class="w3-left-align">{{ internal_data.noMatch.Spliceai2 }}</td>
 								<td class="w3-left-align"><em class="w3-small">SpliceAi v2, summary score coresponding to the max &Delta; score, range 0-1, thresholds &ge; {{ "%s|%s|%s"|format(thresholds.spliceai2_min, thresholds.spliceai2_mid, thresholds.splicea2i_max) }} for impact</em></td>
 							</tr>
-                            {% endif %}
+                            {% endif %} #}
 						{% endif %}
 						<tr id="spliceai_lookup_ag_tr" style="display:none;"><!--spliceAI lookup AG-->
 							<td class="w3-left-align"><a href="{{ urls.spliceai_lookup }}" target="_blank" title="Visit spliceAI lookup" rel="noopener noreferrer">spliceAI lookup (500)</a> AG:</td>
