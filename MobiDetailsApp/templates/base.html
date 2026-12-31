@@ -194,6 +194,44 @@
 			<div id="warning_content" {% if request.endpoint == 'api.variant' %}style="margin-left:15%;margin-top:40px"{% endif %}>
 				{{ info("You can now follow us on <a href='https://www.linkedin.com/company/mobidic-montpellier-bioinformatique-pour-le-diagnostic-clinique' target='_blank'>LinkedIn <i class='w3-large fa fa-linkedin-square'></i></a>!") }}
 				{# {{ danger("IMPORTANT NOTICE:<br /> We are currently fixing an internal issue. You may experience some troubles during the week. We deeply apologize for any inconvenience you may encounter.") }} #}
+                <div class="w3-margin w3-panel w3-pale-red w3-leftbar w3-display-container">
+                    <p>
+                            <strong>IMPORTANT NOTICE:<br> The Illumina company recently released SpliceAI2, a major advance in RNA splicing prediction, along with a companion precomputed dataset, but non-commercial platforms like MobiDetails are currently not allowed to use it. Help us ask Illumina to reconsider: if you agree with <span  class="a_like" onclick='$("#illumina_letter").toggle();'>the letter below</span>, simply send us an <script type="text/javascript" language="javascript">
+			<!--
+			// https://web.archive.org/web/20180103001806/http://www.jottings.com/obfuscator/
+			// Email obfuscator script 2.1 by Tim Williams, University of Arizona
+			// Random encryption key feature coded by Andrew Moulden
+			// This code is freeware provided these four comment lines remain intact
+			// A wizard to generate this code is at http://www.jottings.com/obfuscator/
+			{
+				coded = "LjAa9w71a2Z@eRz-LjO7Dw22aws.ts"
+				key = "e6kbl8KasD7Ofg45hNyYmdqTXoBFu3wQcA2MG1ZirptnJERWCHL9SPVjvxz0UI"
+				shift=coded.length
+				link=""
+				for (i=0; i<coded.length; i++) {
+					if (key.indexOf(coded.charAt(i))==-1) {
+						ltr = coded.charAt(i)
+						link += (ltr)
+					}
+					else {     
+						ltr = (key.indexOf(coded.charAt(i))-shift+key.length) % key.length
+						link += (key.charAt(ltr))
+					}
+				}
+				document.write("<a href='mailto:"+link+"?subject=Consent%20for%20signature%20-%20SpliceAI2%20letter%20to%20illumina%20support&body=I%20agree%20that%20my%20name%20and%20details%20below%20may%20be%20used%20in%20a%20collective%20letter%20to%20Illumina%20requesting%20access%20to%20the%20SpliceAI2%20precomputed%20data%20for%20academic%20platforms.%0A%0AName:%0APosition:%0AInstitution:%0AAcademic%20email:'>email</a>")
+			}
+			//-->
+			</script> before january 15th. The letter will then be transmitted to the SpliceAI2 principal investigator, who has kindly agreed to forward it to Illumina's decision makers, along with the list of signatories. Thank you!</strong><br /><br />
+                            <span id="illumina_letter" style="display:none">
+                                <em> To the SpliceAI2 team and Illumina's leadership,<br /><br />
+We, the undersigned, clinical molecular geneticists and researchers who use freely accessible academic platforms such as MobiDetails, SpliceAI-Lookup, or GeneBe for variant interpretation, respectfully ask Illumina to reconsider its current position and allow access to the SpliceAI2 precomputed data through academic platforms.<br />
+SpliceAI2, and in particular its transcript-level splice-junction predictions, represents a major milestone for clinical variant interpretation. However, the precomputed files can only be exploited programmatically, which excludes most clinicians. Such platforms would show the result of a single variant on user demand through their interfaces, with no download links and no redistribution of the raw files.<br />
+For our part, MobiDetails commits to full compliance with the SpliceAI2 license and to proper attribution of Illumina (paper citation, links, and clear separation between their data and our work, data kept hidden for non-academic users). Importantly, this intended use is non-commercial, involves no machine-learning development on the data, and in no way competes with any Illumina product; it simply makes results obtained from Illumina's official release visible to the clinicians who need them. We believe such a display aligns with the spirit of the license and serves both the clinical community and Illumina's standing among its own customers, many of us are Illumina users ourselves.<br />
+Thank you for your consideration.<br />
+Sincerely,</em>
+                            </span>
+                    </p>
+                </div>
 				{# {{ danger("IMPORTANT NOTICE:<br /> The origin of variants's classifications can now be defined as 'Germline' or 'Somatic'. Most of existing classifications are currently tagged as 'Germline'. Please <a href='{}' target='_blank'>contact us</a> if you'd like to modify some tags (e.g. you're a somatic professional and did classify some variants in the past).").format(url_for('md.about', _anchor='cite')) }} #}
 				{# {{ danger("IMPORTANT NOTICE:<br /> MobiDetails home will soon change. The new URL will be displayed here on each page and on our <a href='https://mastodon.online/@MoBiDiC_bioinfo' target='_blank'>mastodon account</a> as soon as possible. Stay tuned!") }} #}
 				{# {{ danger("IMPORTANT NOTICE:<br /> Due to a planned power outage, MobiDetails won't be available from 7am to 14 pm, GMT+2, on Tuesday, October the 22nd.") }} #}
